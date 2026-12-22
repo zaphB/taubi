@@ -24,6 +24,30 @@ jobs:
           node-version: 20
           cache: 'npm'
 
+      - name: Sync version from git tag
+        # The pushed tag (e.g. v0.2.0) is the single source of truth:
+        # write its version into every place Tauri/npm read it from,
+        # so package.json, tauri.conf.json and Cargo.toml always match.
+        # Note: the snippet avoids $ and raw double quotes on purpose so it
+        # survives bash AND PowerShell double-quote expansion unchanged.
+        run: |
+          node -e "
+            const fs = require('fs');
+            const q = String.fromCharCode(34);
+            const v = process.env.GITHUB_REF_NAME.replace(/^v/, '');
+            for (const f of ['package.json', 'src-tauri/tauri.conf.json']) {
+              const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
+            }
+            // Cargo.toml: only the [package] version, i.e. the first
+            // line-leading 'version = ...' in the file (never dependency entries).
+            let cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version = [^\n]*/m, 'version = ' + q + v + q);
+            fs.writeFileSync('src-tauri/Cargo.toml', cargo);
+            console.log('Version synced to', v);
+          "
+
       - name: Install dependencies
         run: npm install
 
