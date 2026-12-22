@@ -72,7 +72,7 @@
   }
 
   function fileNameFromPath(path?: string): string {
-    return path?.split(/[\\/]/).pop() || '';
+    return path?.split(/[\\\/]/).pop() || '';
   }
 
   function formatBytes(n?: number): string {
@@ -125,7 +125,6 @@
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isResizing) return;
-      // Moving mouse UP increases height
       const deltaY = startY - moveEvent.clientY;
       textareaHeight = Math.max(40, Math.min(1600, startH + deltaY));
     };
@@ -140,8 +139,6 @@
     window.addEventListener("mouseup", onMouseUp);
   }
 
-  // Scroll to the bottom whenever the message list changes (on open,
-  // after sending, and on externally-triggered refreshes).
   $effect(() => {
     const count = allMessages.length;
     if (chatBoxEl && count > 0) {
@@ -151,7 +148,6 @@
     }
   });
 
-  // Automatically clear status messages after 3 seconds
   $effect(() => {
     if (status) {
       const timer = setTimeout(() => {
@@ -161,8 +157,6 @@
     }
   });
 
-  // Periodically cull old messages from the view if the user is at the bottom
-  // This prevents the DOM from growing too large in very long chats.
   $effect(() => {
     const interval = setInterval(() => {
       if (isAtBottomState && visibleCount > 100) {
@@ -173,9 +167,6 @@
     return () => clearInterval(interval);
   });
 
-  /**
-   * Loads the persisted sender name from disk.
-   */
   async function loadSender() {
     try {
       sender = await invoke<string>("load_sender");
@@ -184,37 +175,23 @@
     }
   }
 
-  /**
-   * Persists the sender name to disk so it survives app restarts.
-   */
   function saveSender() {
     invoke("save_sender", { sender }).catch((e) =>
       console.error("Failed to save sender:", e)
     );
   }
 
-  /**
-   * Renders a single TeX expression into an HTML string using KaTeX.
-   */
   function renderKatex(tex: string, displayMode: boolean): string {
     try {
       return katex.renderToString(tex.trim(), { displayMode, throwOnError: false });
     } catch {
-      // Fallback: show the raw source if KaTeX cannot parse it
       return displayMode ? `$$${tex}$$` : `$${tex}$`;
     }
   }
 
-  /**
-   * Renders a string as Markdown HTML, with inline ($...$) and block ($$...$$)
-   * math pre-rendered via KaTeX. Math is converted to HTML strings *before*
-   * Svelte inserts it into the DOM, so no external code mutates the DOM
-   * afterwards (which previously caused stale renders and empty views).
-   */
   function parseMarkdown(text: string | undefined) {
     if (!text) return "";
     try {
-      // Stash math segments behind placeholders so marked cannot mangle them
       const mathStore: string[] = [];
       const stash = (html: string) => {
         mathStore.push(html);
@@ -222,20 +199,16 @@
       };
 
       let processed = text;
-      // Display math first ($$...$$)
-      processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => stash(renderKatex(tex, true)));
-      // Inline math ($...$), single line, no nested $
-      processed = processed.replace(/\$([^$\n]+?)\$/g, (_m, tex) => stash(renderKatex(tex, false)));
+      processed = processed.replace(/\\$\\$([\\s\\S]+?)\\$\\$/g, (_m, tex) => stash(renderKatex(tex, true)));
+      processed = processed.replace(/\\$([^$\\n]+?)\\$/g, (_m, tex) => stash(renderKatex(tex, false)));
 
-      // breaks: true renders single newlines (multi-line messages) as <br>
       const html = marked.parse(processed, { breaks: true });
       if (typeof html !== 'string') {
         console.warn("marked.parse returned non-string:", html);
         return text;
       }
 
-      // Put the pre-rendered KaTeX HTML back in place
-      return html.replace(/MATHPLACEHOLDER(\d+)/g, (_m, i) => mathStore[Number(i)] ?? '');
+      return html.replace(/MATHPLACEHOLDER(\\d+)/g, (_m, i) => mathStore[Number(i)] ?? '');
     } catch (e) {
       console.error("Markdown parse error:", e);
       return text || "";
@@ -244,6 +217,7 @@
 
   // Image Viewer State
   let fullscreenIndex = $state<number | null>(null);
+  let fullscreenImg = $derived(fullscreenIndex !== null ? allMessages[fullscreenIndex] : null);
   let zoom = $state(1);
   let panX = $state(0);
   let panY = $state(0);
@@ -251,6 +225,7 @@
   let lastMouseY = $state(0);
   let contextMenu = $state<{ x: number, y: number, path: string } | null>(null);
 
+  // Handles zooming in the image viewer, centering the zoom on the mouse cursor
   function applyZoom(delta: number, mouseX: number, mouseY: number) {
     const oldZoom = zoom;
     zoom = Math.max(1, Math.min(15, zoom + delta));
@@ -270,31 +245,25 @@
     return allMessages.filter(m => m.type === 'image' && m.base64);
   }
 
-  /**
-   * Scrolls the chat view to a specific message index, loading more history if necessary.
-   */
+  // Scrolls to a specific message, loading more history if necessary
   async function scrollToMessage(index: number) {
     if (!chatBoxEl) return;
     const target = chatBoxEl;
     const viewportHeight = target.clientHeight;
 
-    // Iteratively load more history until the target message is in the DOM
     while (true) {
       const element = target.querySelector(`[data-msg-idx="${index}"]`) as HTMLElement;
       if (element) {
-        // Center the message in the viewport
         const targetScroll = element.offsetTop - (viewportHeight / 2);
         customSmoothScroll(target, Math.max(0, targetScroll), 600);
         break;
       }
 
-      // If the index is outside our current visible range, load more
       if (index < allMessages.length - visibleCount) {
         const batchSize = Math.floor(50 + 1.5 * visibleCount);
         visibleCount = Math.min(allMessages.length, visibleCount + batchSize);
         await tick();
       } else {
-        // Message is not in the DOM and we've loaded all available messages
         break;
       }
     }
@@ -326,15 +295,10 @@
     panY = 0;
   }
 
-  /**
-   * Loads messages for the current chat and fetches Base64 data for images.
-   */
   async function refreshChat() {
     if (!chatId) return;
     try {
       const loaded = await invoke<Message[]>("load_chat", { chatId });
-      console.log("Loaded messages:", loaded);
-      
       const updatedMessages = [...loaded];
       
       for (let i = 0; i < updatedMessages.length; i++) {
@@ -351,13 +315,9 @@
             }
           } else if (ext === 'pdf') {
             try {
-              console.log(`Processing PDF: ${msg.filePath}`);
-              
-              // 1. Try to load cached preview from media folder
               const previewPath = msg.filePath + ".preview.jpg";
               try {
                 const cachedB64 = await invoke<string>("get_image_base64", { path: previewPath });
-                console.log(`Using cached preview: ${previewPath}`);
                 const size = await invoke<number>("get_file_size", { path: msg.filePath });
                 updatedMessages[i] = { 
                   ...msg, 
@@ -366,32 +326,28 @@
                   isFile: false, 
                   fileSize: size
                 };
-                continue; // Move to next message
+                continue;
               } catch (e) {
                 console.log("No cached preview found, generating...");
               }
 
-              // 2. Generate preview if not cached
               const b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
               const preview = await generatePdfPreview(b64);
               const size = await invoke<number>("get_file_size", { path: msg.filePath });
               
               if (preview) {
-                // Save preview to cache
                 const b64Data = preview.split(',')[1];
                 const binaryString = atob(b64Data);
                 const bytes = new Uint8Array(binaryString.length);
                 for (let i = 0; i < binaryString.length; i++) {
                   bytes[i] = binaryString.charCodeAt(i);
                 }
-                
                 try {
                   await invoke("save_media_file", { 
                     chatId, 
                     filename: fileNameFromPath(msg.filePath) + ".preview.jpg", 
                     data: Array.from(bytes) 
                   });
-                  console.log("PDF preview cached successfully");
                 } catch (e) {
                   console.error("Failed to cache PDF preview", e);
                 }
@@ -419,16 +375,12 @@
           }
         }
       }
-
       allMessages = updatedMessages;
     } catch (e) {
       status = "Error loading chat: " + e;
     }
   }
 
-  /**
-   * Sets up a filesystem watcher for this specific chat to enable real-time updates.
-   */
   async function setupWatcher() {
     if (!chatId) return;
     try {
@@ -439,7 +391,6 @@
     }
   }
 
-  // Re-setup watcher if the chatId changes
   $effect(() => {
     const id = chatId; 
     setupWatcher();
@@ -448,7 +399,6 @@
   onMount(() => {
     loadSender();
 
-    // Setup global keyboard listeners
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         fullscreenIndex = null;
@@ -482,7 +432,7 @@
     listen("tauri://drag-drop", async (event: any) => {
       const paths = event.payload.paths;
       for (const p of paths) {
-        const baseName = p.split(/[\\/]/).pop() || "file";
+        const baseName = p.split(/[\\\/]/).pop() || "file";
         const storedName = timestampPrefix() + baseName;
         try {
           await invoke("post_file_from_path", { chatId, sender, path: p, filename: storedName });
@@ -493,7 +443,6 @@
       await refreshChat();
     }).then(unlisten => unlistenDrop = unlisten);
 
-    // Listen for updates from the backend
     let unlistenChat: (() => void) | undefined;
     listen("chat-changed", () => {
       refreshChat();
@@ -507,9 +456,6 @@
     };
   });
 
-  /**
-   * Sends a text message by appending it to the chat's mirror file on disk.
-   */
   async function sendMessage() {
     if (!messageText.trim() || !chatId) return;
     
@@ -521,27 +467,18 @@
       });
       messageText = "";
       status = "Saved to disk!";
-      // Refresh immediately so our own message shows without waiting for the
-      // filesystem watcher round-trip
       await refreshChat();
     } catch (e) {
       status = "Error: " + e;
     }
   }
 
-  /**
-   * Builds a local timestamp prefix like 2026-12-20_14-05-09_ for uploaded files.
-   */
   function timestampPrefix(): string {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_`;
   }
 
-  /**
-   * Saves a File (from the file input or a paste event) into the chat's
-   * media folder with a timestamp-prefixed name and logs it in messages.txt.
-   */
   function uploadFile(file: File): Promise<void> {
     const storedName = timestampPrefix() + file.name;
     const reader = new FileReader();
@@ -570,25 +507,15 @@
     });
   }
 
-  /**
-   * Handles uploading a file to be mirrored to the chat's local directory.
-   */
   async function handleFileUpload(event: Event) {
     const input = event.target as HTMLInputElement;
     if (!input.files || input.files.length === 0) return;
 
     await uploadFile(input.files[0]);
     await refreshChat();
-    // Allow selecting the same source file again
     input.value = "";
   }
 
-  /**
-   * Handles Ctrl+V: posts files from the clipboard straight into the chat.
-   * Tries the webview's paste payload first; if the webview doesn't expose
-   * pasted files (common on Linux/WebKitGTK for files copied from a file
-   * manager), falls back to reading the native clipboard via the backend.
-   */
   async function handlePaste(e: Event) {
     if (!chatId) return;
     const clipboardEvent = e as ClipboardEvent;
@@ -603,17 +530,16 @@
       return;
     }
 
-    // Fallback: ask the backend whether the OS clipboard holds file(s)
     try {
       const hasFiles = await invoke<boolean>("clipboard_has_files");
-      if (!hasFiles) return; // plain text clipboard -> leave default paste behavior alone
+      if (!hasFiles) return;
 
       const paths = await invoke<string[]>("clipboard_read_files");
       if (!paths || paths.length === 0) return;
 
       clipboardEvent.preventDefault();
       for (const p of paths) {
-        const baseName = p.split(/[\\/]/).pop() || "file";
+        const baseName = p.split(/[\\\/]/).pop() || "file";
         const storedName = timestampPrefix() + baseName;
         status = `Posting ${storedName}...`;
         await invoke("post_file_from_path", { chatId, sender, path: p, filename: storedName });
@@ -621,7 +547,6 @@
       status = "Pasted file(s) posted!";
       await refreshChat();
     } catch (err) {
-      // Clipboard access can fail (e.g. Wayland restrictions) — never break text pasting
       console.error("Paste from clipboard failed:", err);
     }
   }
@@ -644,10 +569,7 @@
     e.stopPropagation();
   }
 
-  /**
-   * Manually implements a smooth scroll with a configurable duration
-   * since native 'smooth' behavior is too fast and non-configurable.
-   */
+  // Custom cubic-bezier smooth scroll for better UX than native scrollTo
   function customSmoothScroll(element: HTMLElement, targetPos: number, duration: number = 600) {
     const startPos = element.scrollTop;
     const distance = targetPos - startPos;
@@ -657,12 +579,8 @@
       if (startTime === null) startTime = currentTime;
       const timeElapsed = currentTime - startTime;
       const progress = Math.min(timeElapsed / duration, 1);
-      
-      // Ease-out cubic: starts fast, slows down at the end
       const ease = 1 - Math.pow(1 - progress, 3);
-      
       element.scrollTop = startPos + distance * ease;
-      
       if (timeElapsed < duration) {
         requestAnimationFrame(animation);
       }
@@ -672,7 +590,6 @@
 
   async function handleScroll(e: Event) {
     const target = e.target as HTMLElement;
-    
     const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 100;
     isAtBottomState = isAtBottom;
 
@@ -680,26 +597,20 @@
       isLoading = true;
       const startTime = Date.now();
 
-      // Cooldown check: 1s + duration of last load
       if (startTime < lastLoadEndTime + 1000 + lastLoadDuration) {
         isLoading = false;
         return;
       }
 
-      // 1. Identify the message currently at the top
       const topMsgIdx = allMessages.indexOf(visibleMessages[0]);
       const viewportHeight = target.clientHeight;
-      
-      // 2. Load more messages
       const batchSize = Math.floor(50 + 1.5 * visibleCount);
       visibleCount = Math.min(allMessages.length, visibleCount + batchSize);
       
       await tick();
       
-      // 3. Find where that message is now
       const topMsgEl = target.querySelector(`[data-msg-idx="${topMsgIdx}"]`) as HTMLElement;
       if (topMsgEl) {
-        // Position the previously top message at 80% of the viewport height
         const targetScroll = topMsgEl.offsetTop - (viewportHeight * 0.8);
         customSmoothScroll(target, Math.max(0, targetScroll), 600);
       }
@@ -720,18 +631,12 @@
     contextMenu = null;
   }
 
-  /**
-   * Performs actions from the file/image context menu.
-   */
   async function handleContextMenuAction(action: 'open' | 'folder' | 'delete') {
     if (!contextMenu) return;
     const path = contextMenu.path;
-    console.log(`ContextMenu Action: ${action}, Path: ${path}`);
     
     try {
       if (action === 'open') {
-        // Open the file with the OS default application
-        console.log(`Attempting to open path: ${path}`);
         try {
           if (path.startsWith('http')) {
             await openUrl(path);
@@ -744,7 +649,6 @@
           status = "Open failed: " + e;
         }
       } else if (action === 'folder') {
-        // Reveal the file inside the default file manager
         await revealItemInDir(path);
       } else if (action === 'delete') {
         if (confirm("Really delete this image file from disk?")) {
@@ -791,9 +695,10 @@
       <div class="empty-state">No messages loaded yet...</div>
     {:else if !debugMode}
       {#each visibleMessages as msg, index}
-        {@const msgIdx = allMessages.indexOf(msg)}
+        <!-- Use index from allMessages for data-msg-idx -->
+        
         <div 
-          class={`message ${outOfOrderFlags[msgIdx] ? 'out-of-order' : ''}`} 
+          class={`message ${outOfOrderFlags[allMessages.indexOf(msg)] ? 'out-of-order' : ''}`} 
           data-msg-idx={msgIdx}
         >
           <div class="meta">
@@ -810,30 +715,34 @@
             </div>
           {:else if msg.type === 'image'}
             {#if msg.isFile}
-              <!-- Non-image attachment: type / name / size bubble.
-                   Left click opens the file actions menu (open, folder, delete). -->
-              <div class="file-bubble"
-                   onclick={(e) => { e.stopPropagation(); handleImageRightClick(e, msg.filePath || ''); }}
-                   oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || '')}>
+              <!-- Use a button for the file bubble to be A11y compliant -->
+              <button 
+                class="file-bubble"
+                onclick={(e) => { e.stopPropagation(); handleImageRightClick(e, msg.filePath || ''); }}
+                oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || '')}
+                aria-label="Open file details for {fileNameFromPath(msg.filePath)}">
                 <div class="file-type-badge">{fileExt(msg.filePath).toUpperCase() || 'FILE'}</div>
                 <div class="file-info">
                   <span class="file-name">{fileNameFromPath(msg.filePath)}</span>
                   <span class="file-size">{msg.fileSize !== undefined ? formatBytes(msg.fileSize) : 'not found on disk'}</span>
                 </div>
-              </div>
-            {:else if msg.base64}
-              <img 
-                src={msg.base64} 
-                alt="Chat image" 
-                class="chat-image" 
+              </button>
+                        {:else if msg.base64}
+              <button class="img-trigger" 
                 onclick={() => {
                   fullscreenIndex = index;
                   resetZoom();
-                  scrollToMessage(msgIdx);
+                  scrollToMessage(allMessages.indexOf(msg));
                 }}
-                oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || '')}
-              />
-            {:else if msg.loadError}
+                onkeydown={(e) => e.key === "Enter" && (fullscreenIndex = index, resetZoom(), scrollToMessage(allMessages.indexOf(msg)))}
+                oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || "")}>
+                <img 
+                  src={msg.base64} 
+                  alt="Chat image from {msg.sender}" 
+                  class="chat-image" 
+                />
+              </button>
+{:else if msg.loadError}
               <div class="image-error">
                 ⚠ Image not found on disk:<br />
                 <code>{fileNameFromPath(msg.filePath)}</code>
@@ -865,11 +774,11 @@
           }
         }}
       ></textarea>
-      <div class="resize-handle" onmousedown={startResize}></div>
+      <div role="presentation" class="resize-handle" onmousedown={startResize}></div>
     </div>
     <button class="send-btn" onclick={sendMessage}>Send</button>
     <input type="file" onchange={handleFileUpload} id="file-upload" style="display:none" />
-    <button class="attach-btn" onclick={() => document.getElementById('file-upload')?.click()}>📎</button>
+    <button class="attach-btn" onclick={() => document.getElementById('file-upload')?.click()} aria-label="Attach file">📎</button>
   </div>
   
   <p class="status">{status}</p>
@@ -877,8 +786,8 @@
 
 <!-- Fullscreen Image Viewer Overlay -->
 {#if fullscreenIndex !== null}
-  {@const img = allMessages[fullscreenIndex]}
-  <div 
+  
+  <div role="presentation" 
     class="fullscreen-overlay" 
     onclick={(e) => { if (e.target === e.currentTarget) fullscreenIndex = null; }}
     onmousemove={(e) => {
@@ -892,9 +801,9 @@
       applyZoom(delta, lastMouseX, lastMouseY);
     }}
   >
-    <button class="close-btn" onclick={() => { fullscreenIndex = null; resetZoom(); }}>×</button>
+    <button class="close-btn" onclick={() => { fullscreenIndex = null; resetZoom(); }} aria-label="Close fullscreen">×</button>
     
-    <div 
+    <div role="presentation" 
       class="image-viewport"
       onmousedown={(e) => {
         if (zoom <= 1) return;
@@ -917,8 +826,8 @@
       }}
     >
       <img 
-        src={img.base64} 
-        alt="Full size" 
+        src={fullscreenImg?.base64} 
+        alt="Full size chat" 
         class="full-image" 
         style="transform: scale({zoom}) translate({panX / zoom}px, {panY / zoom}px); cursor: {zoom > 1 ? 'grab' : 'default'};"
       />
@@ -931,15 +840,13 @@
 
 <!-- Image Context Menu -->
 {#if contextMenu}
-  <!-- Transparent backdrop: swallows clicks outside the menu so they close
-       it without triggering anything underneath (no fullscreen, no links). -->
-  <div class="menu-backdrop"
+  <div role="presentation" class="menu-backdrop"
        onclick={closeContextMenu}
        oncontextmenu={(e) => { e.preventDefault(); closeContextMenu(); }}></div>
-  <div class="context-menu" style="top: {contextMenu.y}px; left: {contextMenu.x}px" oncontextmenu={(e) => e.preventDefault()}>
-    <div class="menu-item" onclick={() => handleContextMenuAction('open')}>Open with default program</div>
-    <div class="menu-item" onclick={() => handleContextMenuAction('folder')}>Open containing folder</div>
-    <div class="menu-item delete" onclick={() => handleContextMenuAction('delete')}>Delete</div>
+  <div role="presentation" class="context-menu" style="top: {contextMenu.y}px; left: {contextMenu.x}px" oncontextmenu={(e) => e.preventDefault()}>
+    <div class="menu-item" role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && handleContextMenuAction('open')} onclick={() => handleContextMenuAction('open')}>Open with default program</div>
+    <div class="menu-item" role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && handleContextMenuAction('folder')} onclick={() => handleContextMenuAction('folder')}>Open containing folder</div>
+    <div class="menu-item delete" role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && handleContextMenuAction('delete')} onclick={() => handleContextMenuAction('delete')}>Delete</div>
   </div>
 {/if}
 
@@ -1134,6 +1041,9 @@
     transition: border-color 0.15s, background 0.15s;
     min-width: 220px;
     max-width: 100%;
+    text-align: left;
+    font: inherit;
+    color: inherit;
   }
 
   .file-bubble:hover {
@@ -1357,4 +1267,5 @@
     border-top: 1px solid var(--border-color);
     margin-top: 4px;
   }
+.img-trigger { background: none; border: none; padding: 0; cursor: pointer; display: block; }
 </style>

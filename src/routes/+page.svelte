@@ -23,9 +23,6 @@
   let status = $state("");
   let confirmingChat = $state<{id: string, name: string} | null>(null);
 
-  /**
-   * Fetches the list of connected chats from the Rust backend.
-   */
   async function loadChats() {
     try {
       const meta = await invoke<ChatMeta[]>("list_connected_chats");
@@ -35,9 +32,6 @@
     }
   }
 
-  /**
-   * Loads the user-defined manual order for chats.
-   */
   async function loadOrder() {
     try {
       manualOrder = await invoke<string[]>("load_manual_order");
@@ -48,15 +42,12 @@
 
   async function loadSortMode() {
     try {
-      sortMode = await invoke<string>("load_sort_mode");
+      sortMode = (await invoke<string>("load_sort_mode")) as "alpha" | "newest" | "manual";
     } catch (e) {
       console.error("Error loading sort mode:", e);
     }
   }
 
-  /**
-   * Persists the current manual order to the backend.
-   */
   async function saveOrder() {
     try {
       await invoke("save_manual_order", { order: manualOrder });
@@ -65,12 +56,7 @@
     }
   }
 
-  /**
-   * Returns a complete manual-order list: saved ids that still exist first
-   * (in saved order), then any chat not yet in the list appended in current
-   * display order. This makes move operations work even for chats that were
-   * never manually ordered before.
-   */
+  // Merges the fixed manual order with any newly added chats that aren't in the list yet
   function normalizedOrder(): string[] {
     const ids = sortedChats.map((c) => c.id);
     const order = manualOrder.filter((id) => ids.includes(id));
@@ -80,9 +66,6 @@
     return order;
   }
 
-  /**
-   * Moves a chat one position up in manual order.
-   */
   function moveUp(index: number) {
     if (sortMode !== "manual") return;
     if (index === 0) return;
@@ -98,9 +81,6 @@
     }
   }
 
-  /**
-   * Moves a chat one position down in manual order.
-   */
   function moveDown(index: number) {
     if (sortMode !== "manual") return;
     if (index === sortedChats.length - 1) return;
@@ -116,9 +96,6 @@
     }
   }
 
-  /**
-   * Creates a new chat by opening a folder dialog and prompting for a name.
-   */
   async function createNewChat() {
     try {
       const folder = await open({ directory: true, multiple: false });
@@ -136,9 +113,6 @@
     }
   }
 
-  /**
-   * Connects to an existing chat file.
-   */
   async function connectExistingChat() {
     try {
       const file = await open({ 
@@ -158,23 +132,16 @@
     }
   }
 
-  /**
-   * Handles the native Tauri drag-and-drop event.
-   * This event provides absolute paths, unlike the standard HTML5 drop event.
-   */
   async function handleTauriDrop(payload: { paths: string[] }) {
     if (window.location.pathname !== '/') return;
     const path = payload.paths[0];
     if (!path) return;
 
-    // The backend 'add_connected_chat' already handles both files and directories
-    // We just need a name. For folders, we'll prompt; for files, we derive it.
     try {
       let name = "";
       if (path.endsWith('.txt')) {
         name = path.split(/[\\\/]/).pop()?.replace('.txt', '') || "Unknown Chat";
       } else {
-        // It's likely a folder
         name = prompt("Folder detected. Choose Chat name:") || "Unknown Chat";
       }
       
@@ -186,9 +153,6 @@
     }
   }
 
-  /**
-   * Removes a chat connection from the manifest.
-   */
   function disconnectChat(e: Event, id: string, name: string) {
     if (e) {
       e.preventDefault();
@@ -215,11 +179,6 @@
     confirmingChat = null;
   }
 
-  // --- Computed State ---
-
-  /**
-   * Sorts the chats based on the current sortMode.
-   */
   let sortedChats = $derived.by(() => {
     let list = [...chats];
     if (sortMode === "alpha") {
@@ -238,14 +197,9 @@
     return list;
   });
 
-  // --- Drag & Drop Sorting Logic ---
-  // NOTE: HTML5 drag-and-drop cannot be used here: with Tauri's dragDropEnabled
-  // (needed for OS file-drop imports), the native layer intercepts all drags and
-  // DOM 'drop' events never fire. We therefore implement dragging via pointer
-  // events, which Tauri does not touch.
   let draggingIndex = $state<number | null>(null);
 
-  function handleDragPointerDown(e: PointerEvent, index: number) {
+  function handleDragPointerDown(e: Event, index: number) {
     if (sortMode !== "manual") return;
     e.preventDefault();
     draggingIndex = index;
@@ -254,6 +208,7 @@
     window.addEventListener("pointerup", handleDragPointerUp, { once: true });
   }
 
+  // Updates the manual order list in real-time as the user drags a chat row
   function handleDragPointerMove(e: PointerEvent) {
     if (draggingIndex === null) return;
 
@@ -262,7 +217,6 @@
     const target = Number(row.getAttribute("data-chat-index"));
     if (Number.isNaN(target) || target === draggingIndex) return;
 
-    // Live-reorder: move the dragged chat to the hovered row's position
     const ids = sortedChats.map((c) => c.id);
     const [moved] = ids.splice(draggingIndex, 1);
     ids.splice(target, 0, moved);
@@ -277,7 +231,6 @@
     window.removeEventListener("pointermove", handleDragPointerMove);
   }
 
-  // Persist sort mode whenever it changes
   $effect(() => {
     const mode = sortMode;
     invoke("save_sort_mode", { mode }).catch((e) =>
@@ -332,13 +285,12 @@
       <button class="connect-btn" onclick={connectExistingChat}>Connect existing chat</button>
     </div>
 
-      <div class="sort-controls">
-        <span class="sort-label">Sort by:</span>
-        <div class="sort-toggle-group">
-          <button class={sortMode === 'alpha' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'alpha'}>Alphabetical</button>
-          <button class={sortMode === 'newest' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'newest'}>Newest</button>
-          <button class={sortMode === 'manual' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'manual'}>Manual</button>
-        </div>
+    <div class="sort-controls">
+      <span class="sort-label">Sort by:</span>
+      <div class="sort-toggle-group">
+        <button class={sortMode === 'alpha' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'alpha'}>Alphabetical</button>
+        <button class={sortMode === 'newest' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'newest'}>Newest</button>
+        <button class={sortMode === 'manual' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'manual'}>Manual</button>
       </div>
     </div>
   </div>
@@ -379,15 +331,15 @@
               <span class="chat-name">{chat.name}</span>
               <span class="chat-meta">Last activity: {new Date(chat.last_modified * 1000).toLocaleString()}</span>
             </div>
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin=\"round\" class=\"arrow\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg>
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="arrow"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
           </a>
           <button class="disconnect-btn" aria-label="Disconnect chat" onclick={(e) => disconnectChat(e, chat.id, chat.name)}>
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 6h18\"/><path d=\"M19 6v14c0 1-2 2-2 2H7c-1 0-2-1-2-2V6\"/><path d=\"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2\"/></svg>
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-2 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
           </button>
         </div>
       {/each}
     {/if}
-  </div>
+    </div>
   
   <p class="status">{status}</p>
 </main>

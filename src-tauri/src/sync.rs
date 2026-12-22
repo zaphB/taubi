@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::time::Duration;
-use rand::{Rng, rng};
+use rand;
 use std::thread;
 use crate::ChatMessage;
 

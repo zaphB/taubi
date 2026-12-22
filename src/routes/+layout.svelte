@@ -1,4 +1,5 @@
 <script lang="ts">
+  let { children } = $props();
   import { onMount } from 'svelte';
 
   let theme = $state<"dark" | "light" | "hacky">("dark");
@@ -33,7 +34,7 @@
     {/if}
   </button>
   
-  <slot />
+  {@render children()}
 </div>
 
 <style>

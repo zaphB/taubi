@@ -1,6 +1,6 @@
 use std::fs;
 mod sync;
-use rand::Rng;
+
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::Mutex;
@@ -616,7 +616,7 @@ async fn save_message(app: AppHandle, chat_id: String, sender: String, text: Str
         .map_err(|e| e.to_string())?;
         
     // Format sender as username@hostname
-    let hostname = hostname::get().unwrap_or_else(|_| "unknown".to_string());
+    let hostname = hostname::get().map(|os| os.to_string_lossy().into_owned()).unwrap_or_else(|_| "unknown".to_string());
     let formatted_sender = format!("{}@{}", sender, hostname);
 
     // Multi-line messages: the "[ts] sender:" prefix starts exactly at the
@@ -654,7 +654,7 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
         .open(&msg_path)
         .map_err(|e| e.to_string())?;
     
-    let hostname = hostname::get().unwrap_or_else(|_| "unknown".to_string());
+    let hostname = hostname::get().map(|os| os.to_string_lossy().into_owned()).unwrap_or_else(|_| "unknown".to_string());
     let formatted_sender = format!("{}@{}", sender, hostname);
 
     writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, filename)
