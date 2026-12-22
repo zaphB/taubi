@@ -1,8 +1,13 @@
-# Taubi - Local-First Chat Mirror (Experimental) 
+# Taubi - Local-First Rich Logs & Chats (Experimental)
 
-Taubi is an experimental chat client designed to explore the concept of mirroring conversations 1:1 onto the local filesystem. Instead of relying on a proprietary database, Taubi treats simple text files and local folders as the source of truth, allowing users to own and edit their chat history with any plain-text editor.
+Taubi is an experimental client designed to explore the concept of treating the local filesystem as a chat history. Instead of relying on a proprietary database, Taubi uses simple text files and local folders as the source of truth, allowing users to own and edit their chat history with any plain-text editor.
 
-This project is currently a prototype to see if this approach has real-world utility or is simply a curious way to handle logs.
+In its simplest form, Taubi acts as a viewer and editor for a **rich log**—a text file with embedded images and data—on a single machine. 
+
+**Important Note on Synchronization:**
+By itself, Taubi only manages files on your local machine. To turn these local files into actual chats between different people or devices, you must use an external file-sharing solution (such as a Sync client like Syncthing/Dropbox or a shared network drive). Taubi provides the interface to post and view the data, while the sync tool handles the transport.
+
+This project is currently a prototype to see if this approach has real-world utility or is simply a curious way to handle rich logs.
 
 ##  Installation
 
@@ -20,7 +25,7 @@ npm run tauri dev
 
 ##  Current Features (Experimental)
 
-Taubi is for those interested in a transparent, local-first approach to chat archiving.
+Taubi is for those interested in a transparent, local-first approach to chat archiving and rich logging.
 
 ###  Capabilities
 - **Flexible Connectivity**: Connect any `.txt` file or folder from any location on your hard drive.
@@ -31,7 +36,7 @@ Taubi is for those interested in a transparent, local-first approach to chat arc
     - **Image Viewer**: Fullscreen overlay with basic zoom and pan.
     - **OS Integration**: Basic "Open with default program" and "Reveal in folder" functionality.
 - **Input Methods**:
-    - **Drag & Drop**: Drag files from your OS into the chat to mirror them.
+    - **Drag & Drop**: Drag files from your OS into the chat to post them.
     - **Clipboard Pasting**: Paste files directly from your clipboard.
 - **Integrity Checks**:
     - **Invalid Line Detection**: Highlights non-conforming lines in red.
@@ -40,10 +45,10 @@ Taubi is for those interested in a transparent, local-first approach to chat arc
 
 ###  The Programmatic Bridge: Taubpy
 
-Taubi is designed as part of an experiment. Through its sister project, **Taubpy**, you can interact with your chats programmatically via Python.
+Taubi is designed as part of an experiment. Through its sister project, **Taubpy**, you can interact with your chat files programmatically via Python.
 
 **Experimental Workflow:**
-- **Automated Logging**: Use `taubpy` to log AI agent thoughts or system logs directly into a Taubi chat.
+- **Automated Logging**: Use `taubpy` to log AI agent thoughts or system logs directly into a Taubi rich log.
 - **Rich Visuals**: `taubpy` can post Matplotlib plots as images.
 - **Monitoring**: Use the Taubi GUI to monitor script progress in real-time.
 
@@ -54,7 +59,7 @@ Taubi uses a decoupled architecture: a Svelte 5 frontend and a Rust (Tauri) back
 - **Frontend**: Svelte 5 (Runes), Vite.
 - **Backend**: Rust (Tauri).
 - **Storage**: 
-    - **Chats**: Plain text files (`messages.txt`) in the format: `[YYYY-MM-DD HH:MM:SS] Sender: Message`.
+    - **Chats/Logs**: Plain text files (`messages.txt`) in the format: `[YYYY-MM-DD HH:MM:SS] Sender: Message`.
     - **Manifest**: `connected_chats.json`.
 
 ##  Credits & Collaboration

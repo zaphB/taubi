@@ -1,3 +1,10 @@
+/// This module handles the detection and resolution of synchronization conflicts.
+///
+/// In shared chat environments, tools like Syncthing or Dropbox often create
+/// \"conflict copies\" when the same file is edited on two hosts. This module
+/// provides logic to identify these copies and merge their contents back into
+/// the main chat log while preserving as much history as possible.
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};

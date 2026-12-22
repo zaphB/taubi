@@ -1,3 +1,12 @@
+/// This module implements the core backend logic for Taubi.
+///
+/// It handles the connection between the Tauri frontend and the local filesystem,
+/// providing secure access to chat files, media management, and filesystem
+/// watching to keep the UI in sync with shared chat files.
+///
+/// Security is a primary focus: all paths are sanitized and validated to ensure
+/// they remain within the user-connected chat directories.
+
 use std::fs;
 mod sync;
 
@@ -48,7 +57,12 @@ pub struct WatcherState {
     watchers: Mutex<HashMap<String, notify::RecommendedWatcher>>,
 }
 
-/// Starts a filesystem watcher on the manifest file to notify the UI when the connected chats list changes.
+/// Starts a filesystem watcher on the app data directory to notify the UI
+/// when the connected chats manifest changes.
+/// The *directory* is watched (not the file): atomic_write and sync tools
+/// replace files via rename, which would silently kill an inotify watch on
+/// the file itself; a missing manifest (fresh install) also never blocks
+/// the watcher this way.
 fn watch_manifest(app: AppHandle, state: State<'_, WatcherState>) -> Result<(), String> {
     let manifest_path = get_manifest_path(&app)?;
     let app_handle = app.clone();
@@ -59,10 +73,12 @@ fn watch_manifest(app: AppHandle, state: State<'_, WatcherState>) -> Result<(), 
         }
     }, Config::default()).map_err(|e| e.to_string())?;
 
-    watcher.watch(&manifest_path, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
+    let watch_target = manifest_path.parent().map(|p| p.to_path_buf()).unwrap_or(manifest_path.clone());
+    fs::create_dir_all(&watch_target).map_err(|e| e.to_string())?;
+    watcher.watch(&watch_target, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
     
     let mut lock = state.watchers.lock().unwrap();
-    lock.insert(manifest_path.to_string_lossy().into_owned(), watcher);
+    lock.insert(watch_target.to_string_lossy().into_owned(), watcher);
     
     Ok(())
 }
@@ -204,7 +220,7 @@ fn sanitize_file_name(name: &str) -> String {
 
 /// Ensures the given path lives inside the directory of one of the connected
 /// chats. This confines every path that arrives from the (untrusted, because
-/// mirrored) chat content or from the webview to chat-owned directories, so
+/// shared) chat content or from the webview to chat-owned directories, so
 /// no command can read, delete or open arbitrary files on the host.
 fn ensure_in_chat(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let p = Path::new(path);
@@ -407,7 +423,7 @@ async fn save_sender(app: AppHandle, sender: String) -> Result<(), String> {
     atomic_write(&path, sender.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// The mirrored message format uses this timestamp layout.
+/// The shared message format uses this timestamp layout.
 const CHAT_TS_FMT: &str = "%Y-%m-%d %H:%M:%S";
 
 fn parse_chat_ts(s: &str) -> Option<chrono::NaiveDateTime> {
@@ -517,7 +533,7 @@ fn repair_invalid_lines(raw_lines: &[String]) -> Vec<String> {
 }
 
 /// Loads the messages for a specific chat.
-/// Parses the mirrored text format: [Timestamp] Sender: Content
+/// Parses the shared text format: [Timestamp] Sender: Content
 /// Invalid message lines are auto-repaired (see repair_invalid_lines) and the
 /// repaired line is written back to the chat file immediately.
 #[tauri::command]
@@ -581,7 +597,7 @@ async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, 
                 let text_val = content[colon_pos + 1..].trim();
                 
                 if text_val.starts_with("FILE:") {
-                    // The filename comes from (mirrored, untrusted) chat
+                    // The filename comes from (shared, untrusted) chat
                     // content: force it into a single safe path component.
                     let filename = sanitize_file_name(&text_val[5..]);
                     // Look through the candidate media folders (current
@@ -635,14 +651,17 @@ async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, 
     Ok(messages)
 }
 
-/// Starts a filesystem watcher on the chat's path.
+/// Starts a filesystem watcher on the chat's root directory.
 /// Emits 'chat-changed' to the frontend whenever the file is modified.
+/// The directory (not the file) is watched so the watch survives the
+/// rename-based file replacement done by atomic_write and sync tools.
 #[tauri::command]
 async fn watch_chat(app: AppHandle, state: State<'_, WatcherState>, chat_id: String) -> Result<(), String> {
     let connected = load_connected_chats(&app)?;
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
     
-    let path = Path::new(&chat.path);
+    let path = chat_root(chat);
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let app_handle = app.clone();
     let mut watcher = notify::RecommendedWatcher::new(move |res: notify::Result<notify::Event>| {
         if let Ok(_) = res {
@@ -650,9 +669,9 @@ async fn watch_chat(app: AppHandle, state: State<'_, WatcherState>, chat_id: Str
         }
     }, Config::default()).map_err(|e| e.to_string())?;
 
-    watcher.watch(path, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    watcher.watch(&path, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
     
-    let path_str = chat.path.clone();
+    let path_str = path.to_string_lossy().into_owned();
     let mut lock = state.watchers.lock().unwrap();
     lock.insert(path_str, watcher);
 
