@@ -100,11 +100,9 @@ fn save_connected_chats(app: &AppHandle, chats: &HashMap<String, ConnectedChat>)
 
 // --- Tauri Commands ---
 
-/// Returns the media folder name for a chat: the chat name plus "-media"
-/// suffix (e.g. chat "work" -> "work-media"), sanitized for the filesystem.
-fn media_dir_name(chat: &ConnectedChat) -> String {
-    let sanitized: String = chat
-        .name
+/// Sanitizes a name into a filesystem-safe single path component.
+fn sanitize_component(name: &str) -> String {
+    let sanitized: String = name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
@@ -112,38 +110,136 @@ fn media_dir_name(chat: &ConnectedChat) -> String {
     if base.is_empty() {
         "chat".to_string()
     } else {
-        format!("{}-media", base)
+        base.to_string()
+    }
+}
+
+/// The name a chat's media folder is derived from: the chat *file stem* or
+/// *folder name*. This matches what taubpy derives, so both tools agree on
+/// the same media directory regardless of the display name chosen in the UI.
+fn media_base_name(chat: &ConnectedChat) -> String {
+    let p = Path::new(&chat.path);
+    let raw = if chat.path.ends_with(".txt") {
+        p.file_stem().map(|s| s.to_string_lossy().into_owned())
+    } else {
+        p.file_name().map(|s| s.to_string_lossy().into_owned())
+    };
+    raw.unwrap_or_else(|| chat.name.clone())
+}
+
+/// Returns the media folder name for a chat: the sanitized base name plus
+/// "-media" suffix (e.g. chat file "work.txt" -> "work-media").
+fn media_dir_name(chat: &ConnectedChat) -> String {
+    format!("{}-media", sanitize_component(&media_base_name(chat)))
+}
+
+/// The directory that holds a chat's message file (the chat "root").
+/// All chat-owned files (messages + media) live inside this directory.
+fn chat_root(chat: &ConnectedChat) -> PathBuf {
+    let p = PathBuf::from(&chat.path);
+    if chat.path.ends_with(".txt") {
+        p.parent().map(|x| x.to_path_buf()).unwrap_or(p)
+    } else {
+        p
+    }
+}
+
+/// The message file of a chat: the .txt file itself, or messages.txt inside
+/// the connected directory.
+fn msg_file_for(chat: &ConnectedChat) -> PathBuf {
+    if chat.path.ends_with(".txt") {
+        PathBuf::from(&chat.path)
+    } else {
+        Path::new(&chat.path).join("messages.txt")
     }
 }
 
 /// Resolves the directory that holds a chat's media files (next to the chat
 /// file, named after the chat with a "-media" suffix).
 fn media_dir_for(chat: &ConnectedChat) -> PathBuf {
-    let mut base_path = PathBuf::from(&chat.path);
-    if base_path.to_string_lossy().ends_with(".txt") {
-        if let Some(parent) = base_path.parent() {
-            base_path = parent.to_path_buf();
-        }
-    }
+    let mut base_path = chat_root(chat);
     base_path.push(media_dir_name(chat));
     base_path
 }
 
+/// Candidate media directories for reading FILE: entries, in priority order:
+/// 1. the stem-based folder (current scheme, shared with taubpy)
+/// 2. a folder named after the user-chosen chat name (legacy taubi scheme)
+/// 3. a plain "media" folder (very old layout)
+fn media_candidates(chat: &ConnectedChat) -> Vec<PathBuf> {
+    let root = chat_root(chat);
+    vec![
+        root.join(media_dir_name(chat)),
+        root.join(format!("{}-media", sanitize_component(&chat.name))),
+        root.join("media"),
+    ]
+}
+
+/// Normalizes a file name coming from untrusted input (chat file content or
+/// the webview) into a single, safe path component: strips any directory
+/// parts (including absolute paths and `..`), control characters, and
+/// replaces unusual characters. Never returns empty or dot-only names.
+fn sanitize_file_name(name: &str) -> String {
+    // Take only the last path component, for both path separators.
+    let base = name.replace('\\', "/");
+    let base = base.rsplit('/').next().unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | '(' | ')') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
+        "file".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Ensures the given path lives inside the directory of one of the connected
+/// chats. This confines every path that arrives from the (untrusted, because
+/// mirrored) chat content or from the webview to chat-owned directories, so
+/// no command can read, delete or open arbitrary files on the host.
+fn ensure_in_chat(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(path);
+    // Canonicalize when possible (resolves symlinks); otherwise keep the
+    // given path, which the caller constructed by joining onto a chat root.
+    let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let connected = load_connected_chats(app)?;
+    for chat in connected.values() {
+        let root = chat_root(chat);
+        let root_can = root.canonicalize().unwrap_or_else(|_| root.clone());
+        if resolved.starts_with(&root) || resolved.starts_with(&root_can) {
+            return Ok(resolved);
+        }
+    }
+    Err("Access denied: path is outside any connected chat".to_string())
+}
+
 /// Reads a file from disk and returns it as a Base64 string (without Data-URL prefix).
+/// Only files inside a connected chat directory are accessible.
 #[tauri::command]
-async fn get_file_base64(path: String) -> Result<String, String> {
-    let data = fs::read(&path).map_err(|e| e.to_string())?;
+async fn get_file_base64(app: AppHandle, path: String) -> Result<String, String> {
+    let safe = ensure_in_chat(&app, &path)?;
+    let data = fs::read(&safe).map_err(|e| e.to_string())?;
     Ok(general_purpose::STANDARD.encode(data))
 }
 
 /// Reads a file from disk and returns it as a Base64 Data-URL.
-/// This bypasses Tauri's asset scope restrictions and allows viewing images from anywhere.
+/// Only files inside a connected chat directory are accessible.
 #[tauri::command]
-async fn get_image_base64(path: String) -> Result<String, String> {
-    let data = fs::read(&path).map_err(|e| e.to_string())?;
+async fn get_image_base64(app: AppHandle, path: String) -> Result<String, String> {
+    let safe = ensure_in_chat(&app, &path)?;
+    let data = fs::read(&safe).map_err(|e| e.to_string())?;
     let base64_data = general_purpose::STANDARD.encode(data);
     
-    let extension = Path::new(&path)
+    let extension = Path::new(&safe)
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("png");
@@ -158,12 +254,7 @@ async fn list_connected_chats(app: AppHandle) -> Result<Vec<ChatMetadata>, Strin
     let mut results = Vec::new();
     
     for (id, chat) in connected {
-        let msg_path = Path::new(&chat.path).join("messages.txt");
-        let target_path = if chat.path.ends_with(".txt") {
-            PathBuf::from(&chat.path)
-        } else {
-            msg_path
-        };
+        let target_path = msg_file_for(&chat);
 
         let mtime = if target_path.exists() {
             fs::metadata(&target_path).and_then(|m| m.modified()).unwrap_or(SystemTime::now())
@@ -228,9 +319,11 @@ async fn remove_connected_chat(app: AppHandle, id: String) -> Result<(), String>
 }
 
 /// Physically deletes a file from the filesystem.
+/// Only files inside a connected chat directory may be deleted.
 #[tauri::command]
-async fn delete_file(path: String) -> Result<(), String> {
-    fs::remove_file(path).map_err(|e| e.to_string())
+async fn delete_file(app: AppHandle, path: String) -> Result<(), String> {
+    let safe = ensure_in_chat(&app, &path)?;
+    fs::remove_file(safe).map_err(|e| e.to_string())
 }
 
 /// Returns the absolute path to the manual chat-order file in app data.
@@ -432,32 +525,10 @@ async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, 
     let connected = load_connected_chats(&app)?;
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
     
-    let msg_path = if chat.path.ends_with(".txt") {
-        PathBuf::from(&chat.path)
-    } else {
-        Path::new(&chat.path).join("messages.txt")
-    };
+    let msg_path = msg_file_for(chat);
 
-    // Check for sync conflicts in the chat directory
-    if let Some(parent) = msg_path.parent() {
-        let conflicts = sync::detect_conflict_files(parent);
-        for conflict in conflicts {
-            if conflict.original == msg_path {
-                // Resolve conflict for the main message file
-                let merged_msgs = sync::resolve_conflict(&msg_path, &conflict.conflict)?;
-                
-                // Save merged version atomically
-                let mut content = String::new();
-                for msg in &merged_msgs {
-                    content.push_str(&format!("{}|{}|{}\n", msg.timestamp, msg.sender, msg.text.as_deref().unwrap_or("")));
-                }
-                atomic_write(&msg_path, content.as_bytes()).map_err(|e| e.to_string())?;
-                
-                // Remove conflict file after merge
-                let _ = fs::remove_file(conflict.conflict);
-            }
-        }
-    }
+    // Sync conflicts are resolved by the background conflict worker (which
+    // also handles back-off); load_chat only reads the current file state.
 
     if !msg_path.exists() {
         return Ok(Vec::new());
@@ -510,24 +581,18 @@ async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, 
                 let text_val = content[colon_pos + 1..].trim();
                 
                 if text_val.starts_with("FILE:") {
-                    let filename = &text_val[5..];
-                    // Prefer the chat-name-based media folder; fall back to the
-                    // legacy "media" folder so older entries still resolve.
-                    let mut new_path = media_dir_for(chat);
-                    new_path.push(filename);
-                    let mut legacy_path = PathBuf::from(&chat.path);
-                    if chat.path.ends_with(".txt") {
-                        if let Some(parent) = legacy_path.parent() {
-                            legacy_path = parent.to_path_buf();
-                        }
-                    }
-                    legacy_path.push("media");
-                    legacy_path.push(filename);
-                    let final_path = if new_path.exists() || !legacy_path.exists() {
-                        new_path
-                    } else {
-                        legacy_path
-                    };
+                    // The filename comes from (mirrored, untrusted) chat
+                    // content: force it into a single safe path component.
+                    let filename = sanitize_file_name(&text_val[5..]);
+                    // Look through the candidate media folders (current
+                    // stem-based name first, then legacy layouts); default to
+                    // the current one if the file does not exist anywhere.
+                    let candidates = media_candidates(chat);
+                    let final_path = candidates
+                        .iter()
+                        .map(|dir| dir.join(&filename))
+                        .find(|p| p.exists())
+                        .unwrap_or_else(|| candidates[0].join(&filename));
                     
                     messages.push(ChatMessage {
                         sender,
@@ -600,10 +665,7 @@ async fn save_message(app: AppHandle, chat_id: String, sender: String, text: Str
     let connected = load_connected_chats(&app)?;
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
     
-    let mut msg_path = PathBuf::from(&chat.path);
-    if !msg_path.to_string_lossy().ends_with(".txt") {
-        msg_path.push("messages.txt");
-    }
+    let msg_path = msg_file_for(chat);
     
     if let Some(parent) = msg_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -641,12 +703,12 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     let connected = load_connected_chats(app)?;
     let chat = connected.get(chat_id).ok_or("Chat not found")?;
     
+    // The filename may originate from the webview: confine it to a single
+    // safe component so file writes can never escape the media directory.
+    let safe_name = sanitize_file_name(filename);
+
     // Determine the correct path for the messages file
-    let msg_path = if chat.path.ends_with(".txt") {
-        PathBuf::from(&chat.path)
-    } else {
-        Path::new(&chat.path).join("messages.txt")
-    };
+    let msg_path = msg_file_for(chat);
 
     let mut msg_file = OpenOptions::new()
         .create(true)
@@ -657,14 +719,14 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     let hostname = hostname::get().map(|os| os.to_string_lossy().into_owned()).unwrap_or_else(|_| "unknown".to_string());
     let formatted_sender = format!("{}@{}", sender, hostname);
 
-    writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, filename)
+    writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, safe_name)
         .map_err(|e| e.to_string())?;
 
     // Determine the base path for the media folder (named after the chat)
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
-    let absolute_path = base_path.join(filename);
-    atomic_write(&absolute_path, &data).map_err(|e| e.to_string())?;
+    let absolute_path = base_path.join(&safe_name);
+    atomic_write(&absolute_path, data).map_err(|e| e.to_string())?;
     
     Ok(absolute_path.to_string_lossy().into_owned())
 }
@@ -675,17 +737,13 @@ async fn save_media_file(app: AppHandle, chat_id: String, filename: String, data
     let connected = load_connected_chats(&app)?;
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
     
+    let safe_name = sanitize_file_name(&filename);
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
-    let absolute_path = base_path.join(filename);
+    let absolute_path = base_path.join(&safe_name);
     atomic_write(&absolute_path, &data).map_err(|e| e.to_string())?;
     
     Ok(absolute_path.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-async fn save_file(app: AppHandle, chat_id: String, sender: String, filename: String, data: Vec<u8>) -> Result<String, String> {
-    save_file_internal(&app, &chat_id, &sender, &filename, &data)
 }
 
 /// Reads a file from an absolute disk path and posts it into the chat.
@@ -696,10 +754,12 @@ async fn post_file_from_path(app: AppHandle, chat_id: String, sender: String, pa
     save_file_internal(&app, &chat_id, &sender, &filename, &data)
 }
 
-/// Returns the file size in bytes for an absolute path (for the file bubble UI).
+/// Returns the file size in bytes for a path inside a connected chat
+/// directory (for the file bubble UI).
 #[tauri::command]
-async fn get_file_size(path: String) -> Result<u64, String> {
-    fs::metadata(&path).map(|m| m.len()).map_err(|e| e.to_string())
+async fn get_file_size(app: AppHandle, path: String) -> Result<u64, String> {
+    let safe = ensure_in_chat(&app, &path)?;
+    fs::metadata(&safe).map(|m| m.len()).map_err(|e| e.to_string())
 }
 
 /// Checks whether the system clipboard currently contains file(s).
@@ -714,11 +774,6 @@ async fn clipboard_has_files(app: AppHandle) -> Result<bool, String> {
 async fn clipboard_read_files(app: AppHandle) -> Result<Vec<String>, String> {
     use tauri_plugin_clipboard::Clipboard;
     app.state::<Clipboard>().read_files()
-}
-
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
 async fn start_sync_conflict_worker(app: AppHandle) {
@@ -737,11 +792,7 @@ async fn start_sync_conflict_worker(app: AppHandle) {
             };
 
             for (id, chat) in connected {
-                let msg_path = if chat.path.ends_with(".txt") {
-                    PathBuf::from(&chat.path)
-                } else {
-                    Path::new(&chat.path).join("messages.txt")
-                };
+                let msg_path = msg_file_for(&chat);
 
                 if let Some(parent) = msg_path.parent() {
                     let conflicts = sync::detect_conflict_files(parent);
@@ -776,12 +827,8 @@ async fn start_sync_conflict_worker(app: AppHandle) {
                             }
 
                             match sync::resolve_conflict(&msg_path, &conflict.conflict) {
-                                Ok(merged_msgs) => {
-                                    let mut content = String::new();
-                                    for msg in &merged_msgs {
-                                        content.push_str(&format!("{}|{}|{}\n", msg.timestamp, msg.sender, msg.text.as_deref().unwrap_or("")));
-                                    }
-                                    if let Err(e) = atomic_write(&msg_path, content.as_bytes()) {
+                                Ok(merged_text) => {
+                                    if let Err(e) = atomic_write(&msg_path, merged_text.as_bytes()) {
                                         eprintln!("Worker failed to save merged chat {}: {}", id, e);
                                         continue;
                                     }
@@ -821,7 +868,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard::init())
         .invoke_handler(tauri::generate_handler![
-            greet, save_message, save_file, save_media_file, load_chat, 
+            save_message, save_media_file, load_chat, 
             watch_chat, list_connected_chats, get_image_base64, get_file_base64,
             add_connected_chat, remove_connected_chat, delete_file,
             load_manual_order, save_manual_order, load_sender, save_sender,
@@ -834,7 +881,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::repair_invalid_lines;
+    use super::{repair_invalid_lines, sanitize_file_name};
+
+    #[test]
+    fn sanitize_file_name_strips_traversal_and_absolute_paths() {
+        assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_file_name("/home/user/.ssh/id_rsa"), "id_rsa");
+        assert_eq!(sanitize_file_name("..\\..\\windows\\system32\\evil.exe"), "evil.exe");
+        assert_eq!(sanitize_file_name(""), "file");
+        assert_eq!(sanitize_file_name(".."), "file");
+        assert_eq!(sanitize_file_name("pic.png"), "pic.png");
+        assert_eq!(sanitize_file_name("2026-01-01_10-00_pic.png"), "2026-01-01_10-00_pic.png");
+        // Control characters (e.g. embedded newlines) are removed, not trusted.
+        assert!(!sanitize_file_name("evil\n[2030-01-01 00:00:00] x: y").contains('\n'));
+    }
 
     fn ls(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

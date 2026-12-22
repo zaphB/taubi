@@ -10,6 +10,7 @@
   import { onMount, tick } from "svelte";
   import { page } from '$app/stores';
   import { marked } from 'marked';
+  import DOMPurify from 'dompurify';
   import katex from 'katex';
   import 'katex/dist/katex.min.css';
   import * as pdfjs from 'pdfjs-dist';
@@ -208,7 +209,11 @@
         return text;
       }
 
-      return html.replace(/MATHPLACEHOLDER(\\d+)/g, (_m, i) => mathStore[Number(i)] ?? '');
+      // Chat files are mirrored from other hosts and must never execute
+      // markup: strip everything DOMPurify considers unsafe (scripts,
+      // event handlers, javascript: URLs, ...) before injecting via @html.
+      const safe = DOMPurify.sanitize(html.replace(/MATHPLACEHOLDER(\d+)/g, (_m, i) => mathStore[Number(i)] ?? ''));
+      return safe;
     } catch (e) {
       console.error("Markdown parse error:", e);
       return text || "";
