@@ -10,6 +10,9 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "test:vitest": "vitest --run",
+    "test:backend": "cd src-tauri && cargo test",
+    "test": "npm run test:backend && npm run test:vitest",
     "tauri": "tauri"
   },
   "license": "MIT",
@@ -26,12 +29,18 @@
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
-    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/svelte": "^5.4.2",
     "@types/marked": "^5.0.2",
+    "@types/node": "^26.6.12",
+    "happy-dom": "^21.0.4",
+    "jsdom": "^31.3.0",
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   }
 }

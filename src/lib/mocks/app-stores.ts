@@ -1,0 +1,1 @@
+export const page = { subscribe: (fn) => { fn({ params: { id: "test-chat" } }); return () => {}; } };

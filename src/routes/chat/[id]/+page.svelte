@@ -15,6 +15,7 @@
   import 'katex/dist/katex.min.css';
   import * as pdfjs from 'pdfjs-dist';
   import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
+  import MessageView from '$lib/components/MessageView.svelte';
 
   // Set up PDF.js worker
   pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -73,7 +74,7 @@
   }
 
   function fileNameFromPath(path?: string): string {
-    return path?.split(/[\\\/]/).pop() || '';
+    return path?.split(/[\\/]/).pop() || '';
   }
 
   function formatBytes(n?: number): string {
@@ -90,7 +91,6 @@
   let sender = $state("User");
   let allMessages = $state<Message[]>([]);
   let visibleCount = $state(50);
-  let visibleMessages = $derived(allMessages.slice(-visibleCount));
   let outOfOrderFlags = $derived.by(() => {
     const flags = new Array(allMessages.length).fill(false);
     let maxTs = 0;
@@ -200,7 +200,7 @@
       };
 
       let processed = text;
-      processed = processed.replace(/\\$\\$([\\s\\S]+?)\\$\\$/g, (_m, tex) => stash(renderKatex(tex, true)));
+      processed = processed.replace(/\\$\\$\\$([\\s\\S]+?)\\$\\\\$/g, (_m, tex) => stash(renderKatex(tex, true)));
       processed = processed.replace(/\\$([^$\\n]+?)\\$/g, (_m, tex) => stash(renderKatex(tex, false)));
 
       const html = marked.parse(processed, { breaks: true });
@@ -212,7 +212,7 @@
       // Chat files are mirrored from other hosts and must never execute
       // markup: strip everything DOMPurify considers unsafe (scripts,
       // event handlers, javascript: URLs, ...) before injecting via @html.
-      const safe = DOMPurify.sanitize(html.replace(/MATHPLACEHOLDER(\d+)/g, (_m, i) => mathStore[Number(i)] ?? ''));
+      const safe = DOMPurify.sanitize(html.replace(/MATHPLACEHOLDER(\\d+)/g, (_m, i) => mathStore[Number(i)] ?? ''));
       return safe;
     } catch (e) {
       console.error("Markdown parse error:", e);
@@ -437,7 +437,7 @@
     listen("tauri://drag-drop", async (event: any) => {
       const paths = event.payload.paths;
       for (const p of paths) {
-        const baseName = p.split(/[\\\/]/).pop() || "file";
+        const baseName = p.split(/[\\/]/).pop() || "file";
         const storedName = timestampPrefix() + baseName;
         try {
           await invoke("post_file_from_path", { chatId, sender, path: p, filename: storedName });
@@ -544,7 +544,7 @@
 
       clipboardEvent.preventDefault();
       for (const p of paths) {
-        const baseName = p.split(/[\\\/]/).pop() || "file";
+        const baseName = p.split(/[\\/]/).pop() || "file";
         const storedName = timestampPrefix() + baseName;
         status = `Posting ${storedName}...`;
         await invoke("post_file_from_path", { chatId, sender, path: p, filename: storedName });
@@ -607,7 +607,7 @@
         return;
       }
 
-      const topMsgIdx = allMessages.indexOf(visibleMessages[0]);
+      const topMsgIdx = allMessages.length - visibleCount;
       const viewportHeight = target.clientHeight;
       const batchSize = Math.floor(50 + 1.5 * visibleCount);
       visibleCount = Math.min(allMessages.length, visibleCount + batchSize);
@@ -691,79 +691,24 @@
     </div>
   </div>
 
-  <div class="chat-box" bind:this={chatBoxEl} onscroll={handleScroll}>
-    {#if debugMode}
-      <pre class="debug-view">{JSON.stringify(allMessages, null, 2)}</pre>
-    {/if}
-    
-    {#if !debugMode && allMessages.length === 0}
-      <div class="empty-state">No messages loaded yet...</div>
-    {:else if !debugMode}
-      {#each visibleMessages as msg, index}
-        <!-- Use index from allMessages for data-msg-idx -->
-        
-        <div 
-          class={`message ${outOfOrderFlags[allMessages.indexOf(msg)] ? 'out-of-order' : ''}`} 
-          data-msg-idx={msgIdx}
-        >
-          <div class="meta">
-            <strong class="author">{msg.sender}</strong>
-            <span class="time">{msg.timestamp}</span>
-          </div>
-          {#if msg.type === 'text'}
-            <div class="text">
-              {#if msg.text}
-                {@html parseMarkdown(msg.text)}
-              {:else}
-                <span class="text-empty">(empty message)</span>
-              {/if}
-            </div>
-          {:else if msg.type === 'image'}
-            {#if msg.isFile}
-              <!-- Use a button for the file bubble to be A11y compliant -->
-              <button 
-                class="file-bubble"
-                onclick={(e) => { e.stopPropagation(); handleImageRightClick(e, msg.filePath || ''); }}
-                oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || '')}
-                aria-label="Open file details for {fileNameFromPath(msg.filePath)}">
-                <div class="file-type-badge">{fileExt(msg.filePath).toUpperCase() || 'FILE'}</div>
-                <div class="file-info">
-                  <span class="file-name">{fileNameFromPath(msg.filePath)}</span>
-                  <span class="file-size">{msg.fileSize !== undefined ? formatBytes(msg.fileSize) : 'not found on disk'}</span>
-                </div>
-              </button>
-                        {:else if msg.base64}
-              <button class="img-trigger" 
-                onclick={() => {
-                  fullscreenIndex = index;
-                  resetZoom();
-                  scrollToMessage(allMessages.indexOf(msg));
-                }}
-                onkeydown={(e) => e.key === "Enter" && (fullscreenIndex = index, resetZoom(), scrollToMessage(allMessages.indexOf(msg)))}
-                oncontextmenu={(e) => handleImageRightClick(e, msg.filePath || "")}>
-                <img 
-                  src={msg.base64} 
-                  alt="Chat image from {msg.sender}" 
-                  class="chat-image" 
-                />
-              </button>
-{:else if msg.loadError}
-              <div class="image-error">
-                ⚠ Image not found on disk:<br />
-                <code>{fileNameFromPath(msg.filePath)}</code>
-              </div>
-            {:else}
-              <div class="image-placeholder">Loading image...</div>
-            {/if}
-          {:else if msg.type === 'invalid'}
-            <div class="invalid-message">
-              <span class="invalid-label">Invalid message line</span>
-              <div class="text">{@html parseMarkdown(msg.text)}</div>
-            </div>
-          {/if}
-        </div>
-      {/each}
-    {/if}
+  <div class="message-view-wrapper" bind:this={chatBoxEl} onscroll={handleScroll}>
+    <MessageView 
+      bind:allMessages
+      bind:visibleCount
+      bind:debugMode
+      {outOfOrderFlags}
+      {formatBytes}
+      {fileNameFromPath}
+      {fileExt}
+      {parseMarkdown}
+      onImageClick={(msg, index) => {
+        fullscreenIndex = index;
+        resetZoom();
+        scrollToMessage(allMessages.indexOf(msg));
+      }}
+      onImageRightClick={handleImageRightClick}
+      onContextMenuAction={handleContextMenuAction}
+    />
   </div>
 
   <div class="input-row">
@@ -838,7 +783,7 @@
       />
     </div>
     <div class="fullscreen-filename">
-      {fileNameFromPath(img.filePath)}
+      {fileNameFromPath(fullscreenImg?.filePath)}
     </div>
   </div>
 {/if}
@@ -865,6 +810,12 @@
     height: calc(100vh - 20px);
     position: relative;
     box-sizing: border-box;
+  }
+
+  .message-view-wrapper {
+    flex-grow: 1;
+    overflow-y: auto;
+    position: relative;
   }
 
   .header {
@@ -912,180 +863,6 @@
     font-size: 0.8rem;
     font-weight: bold;
     color: var(--text-color);
-  }
-
-  .chat-box {
-    flex-grow: 1;
-    background: var(--item-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 0;
-    padding: 1rem;
-    overflow-y: auto;
-    margin-bottom: 0.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.05);
-  }
-
-  .message {
-    padding: 0.8rem;
-    background: var(--item-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 0;
-    width: fit-content;
-    max-width: 75%;
-    align-self: flex-start;
-    color: var(--text-color);
-  }
-
-  .message.out-of-order {
-    background: #fff9c4;
-    border: 1px solid #fbc02d;
-    color: #1c1e21;
-  }
-
-  .invalid-message {
-    background: #ffebeb;
-    border: 1px solid #ffcdd2;
-    padding: 0.5rem;
-    border-radius: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    color: #1c1e21;
-  }
-
-  .invalid-label {
-    font-size: 0.6rem;
-    text-transform: uppercase;
-    color: #d32f2f;
-    font-weight: bold;
-    opacity: 0.8;
-  }
-
-  .meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 1rem;
-    font-size: 0.7rem;
-    color: var(--meta-color);
-    margin-bottom: 0.3rem;
-  }
-
-  .author {
-    color: var(--text-color);
-  }
-
-  .time {
-    font-weight: normal;
-    opacity: 0.8;
-  }
-
-  .text {
-    word-break: break-word;
-  }
-
-  .text-empty {
-    font-style: italic;
-    opacity: 0.5;
-  }
-
-  .debug-view {
-    white-space: pre-wrap;
-    font-family: monospace;
-    font-size: 0.7rem;
-    color: var(--text-color);
-    background: rgba(0,0,0,0.05);
-    padding: 1rem;
-    border-radius: 0;
-  }
-
-  .chat-image {
-    max-width: 100%;
-    max-height: 300px;
-    border-radius: 0;
-    display: block;
-    margin-top: 0.5rem;
-    cursor: zoom-in;
-  }
-
-  .image-placeholder {
-    font-size: 0.8rem;
-    color: var(--meta-color);
-    font-style: italic;
-    margin-top: 0.5rem;
-  }
-
-  .image-error {
-    font-size: 0.8rem;
-    color: #d32f2f;
-    background: rgba(211, 47, 47, 0.08);
-    border: 1px solid rgba(211, 47, 47, 0.35);
-    border-radius: 0;
-    padding: 0.5rem 0.75rem;
-    margin-top: 0.5rem;
-  }
-
-  .image-error code {
-    font-size: 0.75rem;
-    word-break: break-all;
-  }
-
-  .file-bubble {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.6rem 0.9rem;
-    margin-top: 0.4rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0;
-    background: var(--item-bg);
-    cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
-    min-width: 220px;
-    max-width: 100%;
-    text-align: left;
-    font: inherit;
-    color: inherit;
-  }
-
-  .file-bubble:hover {
-    border-color: var(--accent-color);
-    background: var(--item-hover);
-  }
-
-  .file-type-badge {
-    font-size: 0.65rem;
-    font-weight: bold;
-    letter-spacing: 0.05em;
-    color: var(--accent-color);
-    border: 1px solid var(--accent-color);
-    border-radius: 0;
-    padding: 0.25rem 0.4rem;
-    white-space: nowrap;
-  }
-
-  .file-info {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    min-width: 0;
-  }
-
-  .file-name {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--text-color);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-size {
-    font-size: 0.7rem;
-    color: var(--meta-color);
   }
 
   .input-row {
@@ -1232,7 +1009,7 @@
     color: white;
     padding: 0.5rem 1rem;
     font-size: 0.9rem;
-    border: 1px solid rgba(255,255,255,0.3);
+    border: 1px solid rgba(255,255,0.3);
     pointer-events: none;
     white-space: nowrap;
   }
@@ -1272,5 +1049,4 @@
     border-top: 1px solid var(--border-color);
     margin-top: 4px;
   }
-.img-trigger { background: none; border: none; padding: 0; cursor: pointer; display: block; }
 </style>
