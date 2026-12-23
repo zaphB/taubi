@@ -304,85 +304,38 @@
     if (!chatId) return;
     try {
       const loaded = await invoke<Message[]>("load_chat", { chatId });
-      const updatedMessages = [...loaded];
-      
-      for (let i = 0; i < updatedMessages.length; i++) {
-        const msg = updatedMessages[i];
-        if (msg.type === 'image' && msg.filePath) {
-          const ext = fileExt(msg.filePath);
-          if (isDisplayableImage(msg.filePath)) {
-            try {
-              const b64 = await invoke<string>("get_image_base64", { path: msg.filePath });
-              updatedMessages[i] = { ...msg, base64: b64, loadError: false, isFile: false };
-            } catch (e) {
-              console.error("Failed to load image base64", e);
-              updatedMessages[i] = { ...msg, base64: undefined, loadError: true };
-            }
-          } else if (ext === 'pdf') {
-            try {
-              const previewPath = msg.filePath + ".preview.jpg";
-              try {
-                const cachedB64 = await invoke<string>("get_image_base64", { path: previewPath });
-                const size = await invoke<number>("get_file_size", { path: msg.filePath });
-                updatedMessages[i] = { 
-                  ...msg, 
-                  base64: cachedB64, 
-                  loadError: false, 
-                  isFile: false, 
-                  fileSize: size
-                };
-                continue;
-              } catch (e) {
-                console.log("No cached preview found, generating...");
-              }
-
-              const b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
-              const preview = await generatePdfPreview(b64);
-              const size = await invoke<number>("get_file_size", { path: msg.filePath });
-              
-              if (preview) {
-                const b64Data = preview.split(',')[1];
-                const binaryString = atob(b64Data);
-                const bytes = new Uint8Array(binaryString.length);
-                for (let i = 0; i < binaryString.length; i++) {
-                  bytes[i] = binaryString.charCodeAt(i);
-                }
-                try {
-                  await invoke("save_media_file", { 
-                    chatId, 
-                    filename: fileNameFromPath(msg.filePath) + ".preview.jpg", 
-                    data: Array.from(bytes) 
-                  });
-                } catch (e) {
-                  console.error("Failed to cache PDF preview", e);
-                }
-              }
-
-              updatedMessages[i] = { 
-                ...msg, 
-                base64: preview || undefined, 
-                loadError: !preview, 
-                isFile: !preview, 
-                fileSize: size
-              };
-            } catch (e) {
-              console.error(`Failed to process PDF ${msg.filePath}:`, e);
-              updatedMessages[i] = { ...msg, isFile: true, loadError: true };
-            }
-          } else {
-            try {
-              const size = await invoke<number>("get_file_size", { path: msg.filePath });
-              updatedMessages[i] = { ...msg, isFile: true, fileSize: size, loadError: false };
-            } catch (e) {
-              console.error("Failed to get file size", e);
-              updatedMessages[i] = { ...msg, isFile: true, fileSize: undefined, loadError: true };
-            }
-          }
-        }
-      }
-      allMessages = updatedMessages;
+      // We only load the core data now. Base64 is handled by Lazy Loading in the view.
+      allMessages = [...loaded];
     } catch (e) {
       status = "Error loading chat: " + e;
+    }
+  }
+
+  async function loadImage(msgIdx: number) {
+    const msg = allMessages[msgIdx];
+    if (!msg || msg.type !== 'image' || msg.base64 || msg.loadError) return;
+
+    try {
+      if (msg.filePath) {
+        const ext = fileExt(msg.filePath);
+        if (isDisplayableImage(msg.filePath)) {
+          const b64 = await invoke<string>("get_image_base64", { path: msg.filePath });
+          allMessages[msgIdx] = { ...msg, base64: b64, loadError: false };
+        } else if (ext === 'pdf') {
+          // PDF logic remains but simplified for lazy load
+          const b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
+          const preview = await generatePdfPreview(b64);
+          allMessages[msgIdx] = { 
+            ...msg, 
+            base64: preview || undefined, 
+            loadError: !preview, 
+            isFile: !preview 
+          };
+        }
+      }
+    } catch (e) {
+      console.error(`Failed to lazy load image ${msg?.filePath}:`, e);
+      allMessages[msgIdx] = { ...msg, loadError: true };
     }
   }
 
@@ -464,17 +417,31 @@
   async function sendMessage() {
     if (!messageText.trim() || !chatId) return;
     
+    const newMsg: Message = {
+      sender,
+      timestamp: new Date().toISOString(),
+      text: messageText,
+      type: 'text'
+    };
+
+    // Optimistic Update: Add to list immediately
+    allMessages = [...allMessages, newMsg];
+    const currentText = messageText;
+    messageText = "";
+
     try {
       await invoke("save_message", { 
         chatId, 
         sender, 
-        text: messageText 
+        text: currentText 
       });
-      messageText = "";
       status = "Saved to disk!";
-      await refreshChat();
+      // No need for full refreshChat() here, already added optimistically
     } catch (e) {
       status = "Error: " + e;
+      // Rollback on error
+      allMessages = allMessages.filter(m => m !== newMsg);
+      messageText = currentText;
     }
   }
 
@@ -617,7 +584,10 @@
       const topMsgEl = target.querySelector(`[data-msg-idx="${topMsgIdx}"]`) as HTMLElement;
       if (topMsgEl) {
         const targetScroll = topMsgEl.offsetTop - (viewportHeight * 0.8);
-        customSmoothScroll(target, Math.max(0, targetScroll), 600);
+        // Ensure the scroll happens AFTER the browser has calculated the new layout
+        requestAnimationFrame(() => {
+          customSmoothScroll(target, Math.max(0, targetScroll), 600);
+        });
       }
 
       const endTime = Date.now();
@@ -701,6 +671,7 @@
       {fileNameFromPath}
       {fileExt}
       {parseMarkdown}
+      {loadImage}
       onImageClick={(msg, index) => {
         fullscreenIndex = index;
         resetZoom();

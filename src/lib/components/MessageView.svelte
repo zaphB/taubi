@@ -22,10 +22,27 @@
     formatBytes = (n?: number) => "",
     fileNameFromPath = (path?: string) => "",
     fileExt = (path?: string) => "",
-    parseMarkdown = (text: string | undefined) => ""
+    parseMarkdown = (text: string | undefined) => "",
+    loadImage = (idx: number) => {},
   } = $props();
 
   let visibleMessages = $derived(allMessages.slice(-visibleCount));
+
+  function lazyLoadAction(node: HTMLElement, msgIdx: number) {
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) {
+        loadImage(msgIdx);
+        observer.unobserve(node);
+      }
+    }, { rootMargin: '100px' });
+
+    observer.observe(node);
+    return {
+      destroy() {
+        observer.disconnect();
+      }
+    };
+  }
 </script>
 
 <div class="chat-box">
@@ -84,7 +101,7 @@
               <code>{fileNameFromPath(msg.filePath)}</code>
             </div>
           {:else}
-            <div class="image-placeholder">Loading image...</div>
+            <div class="image-placeholder" use:lazyLoadAction={msgIdx}>Loading image...</div>
           {/if}
         {:else if msg.type === 'invalid'}
           <div class="invalid-message">
