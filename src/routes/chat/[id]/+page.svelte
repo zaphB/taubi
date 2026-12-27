@@ -1,6 +1,15 @@
 <script lang="ts">
   /**
    * Chat View Page
+   * 
+   * IMPLEMENTATION NOTES (Dec 2026):
+   * - BINARY UPLOADS: Files are sent as Uint8Array. Using Array.from() to convert
+   *   them to JSON arrays blocks the main thread and causes memory crashes.
+   * - DEBOUNCED REFRESH: refreshChat is debounced to prevent UI flickers and
+   *   IPC overload during mass uploads.
+   * - IMAGE STABILITY: Uses a custom ImageLoader with a Base64 cache and 
+   *   retry logic to handle files that are still being written to disk.
+   * 
    * This page displays a specific chat's messages and allows sending new messages
    * and mirroring files to the local filesystem.
    */
@@ -317,6 +326,15 @@
     });
   }
 
+  let refreshTimeout: number | null = null;
+  async function debouncedRefreshChat() {
+    if (refreshTimeout) clearTimeout(refreshTimeout);
+    refreshTimeout = window.setTimeout(async () => {
+      await refreshChat();
+      refreshTimeout = null;
+    }, 100);
+  }
+
   async function refreshChat() {
     if (!chatId) return;
     try {
@@ -375,7 +393,22 @@
         console.log(`[ImageLoader] Loading filePath: ${msg.filePath}`);
         const ext = fileExt(msg.filePath);
         if (isDisplayableImage(msg.filePath)) {
-          const b64 = await invoke<string>("get_image_base64", { path: msg.filePath });
+          // Try to load with a retry mechanism in case the file is still being written by the backend
+          let b64 = null;
+          let attempts = 0;
+          while (attempts < 3) {
+            try {
+              b64 = await invoke<string>("get_image_base64", { path: msg.filePath });
+              break;
+            } catch (e) {
+              attempts++;
+              console.warn(`[ImageLoader] Load attempt ${attempts} failed for ${msg.filePath}, retrying...`);
+              await new Promise(r => setTimeout(r, 200 * attempts));
+            }
+          }
+
+          if (!b64) throw new Error(`Failed to load image after ${attempts} attempts`);
+          
           console.log(`[ImageLoader] Successfully loaded image`);
           
           // Save to cache
@@ -390,11 +423,25 @@
           await scrollToBottomIfNear();
           return { success: true };
         } else if (ext === 'pdf') {
-          const b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
+          // Similar retry logic for PDFs
+          let b64 = null;
+          let attempts = 0;
+          while (attempts < 3) {
+            try {
+              b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
+              break;
+            } catch (e) {
+              attempts++;
+              console.warn(`[ImageLoader] PDF load attempt ${attempts} failed for ${msg.filePath}, retrying...`);
+              await new Promise(r => setTimeout(r, 200 * attempts));
+            }
+          }
+
+          if (!b64) throw new Error(`Failed to load PDF after ${attempts} attempts`);
+          
           const preview = await generatePdfPreview(b64);
           console.log(`[ImageLoader] Successfully loaded PDF preview`);
           
-          // PDFs can also be cached if you wish, but for now just images
           const result = updateMessageInArray(allMessages, msg, { 
             base64: preview || undefined, 
             loadError: !preview, 
@@ -426,7 +473,7 @@
     if (!chatId) return;
     try {
       await invoke("watch_chat", { chatId });
-      await refreshChat();
+      await debouncedRefreshChat();
     } catch (e) {
       status = "Error starting watcher: " + e;
     }
@@ -481,12 +528,12 @@
           console.error("Drag-drop upload failed", e);
         }
       }
-      await refreshChat();
+      await debouncedRefreshChat();
     }).then(unlisten => unlistenDrop = unlisten);
 
     let unlistenChat: (() => void) | undefined;
     listen("chat-changed", () => {
-      refreshChat();
+      debouncedRefreshChat();
     }).then(unlisten => unlistenChat = unlisten);
 
     return () => {
@@ -543,7 +590,7 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_`;
   }
 
-  function uploadFile(file: File | Blob): Promise<void> {
+  async function uploadFile(file: File | Blob): Promise<void> {
     const fileName = (file as File).name || 'pasted_image.png';
     const storedName = timestampPrefix() + fileName;
     const reader = new FileReader();
@@ -556,7 +603,7 @@
             chatId,
             sender,
             filename: storedName,
-            data: Array.from(uint8Array),
+            data: uint8Array,
           });
           status = `File ${storedName} mirrored!`;
         } catch (e) {
@@ -591,7 +638,7 @@
       for (const f of Array.from(files)) {
         await uploadFile(f);
       }
-      await refreshChat();
+      await debouncedRefreshChat();
       return;
     }
 
@@ -610,7 +657,7 @@
       }
       if (hasImages) {
         clipboardEvent.preventDefault();
-        await refreshChat();
+        await debouncedRefreshChat();
         return;
       }
     }
@@ -630,7 +677,7 @@
         await invoke("post_file_from_path", { chatId, sender, path: p, filename: storedName });
       }
       status = "Pasted file(s) posted!";
-      await refreshChat();
+      await debouncedRefreshChat();
     } catch (err) {
       console.error("Paste from clipboard failed:", err);
     }
@@ -645,7 +692,7 @@
       for (const f of Array.from(files)) {
         await uploadFile(f);
       }
-      await refreshChat();
+      await debouncedRefreshChat();
     }
   }
 
@@ -742,7 +789,7 @@
         if (confirm("Really delete this image file from disk?")) {
           await invoke("delete_file", { path });
           status = "File deleted from disk.";
-          refreshChat();
+          debouncedRefreshChat();
         }
       }
     } catch (e) {

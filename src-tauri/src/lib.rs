@@ -1,5 +1,17 @@
 /// This module implements the core backend logic for Taubi.
 ///
+/// LESSONS LEARNED & ARCHITECTURAL DECISIONS:
+/// 1. FILENAME COLLISIONS: To prevent files from being overwritten when uploaded
+///    within the same second (especially via taubpy.sendPlot), a 4-char random
+///    alphanumeric suffix is appended to all media files.
+/// 2. BINARY TRANSFER: Large files must be sent as Vec<u8> (Uint8Array in JS).
+///    Converting these to JSON arrays (e.g., Array.from()) causes massive
+///    memory spikes and blocks the Tauri IPC bridge.
+/// 3. SECURITY: All paths are strictly sanitized. Directory traversal (..) is
+///    explicitly forbidden to prevent access to files outside connected chats.
+/// 4. SYNC: A background worker handles conflict resolution with random back-off
+///    to prevent "thundering herd" issues in shared filesystems.
+///
 /// It handles the connection between the Tauri frontend and the local filesystem,
 /// providing secure access to chat files, media management, and filesystem
 /// watching to keep the UI in sync with shared chat files.
@@ -216,6 +228,17 @@ fn sanitize_file_name(name: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+/// Generates a random 4-character alphanumeric suffix to prevent filename collisions.
+fn generate_random_suffix() -> String {
+    use rand::{distributions::Alphanumeric, Rng};
+    let s: String = rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(4)
+        .map(char::from)
+        .collect();
+    s.to_lowercase()
 }
 
 /// Ensures the given path lives inside the directory of one of the connected
@@ -737,6 +760,14 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     // The filename may originate from the webview: confine it to a single
     // safe component so file writes can never escape the media directory.
     let safe_name = sanitize_file_name(filename);
+    let p = Path::new(&safe_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(\"file\");
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or(\"\");
+    let final_name = if ext.is_empty() {
+        format!(\"{}_{}\", stem, generate_random_suffix())
+    } else {
+        format!(\"{}_{}.{}\", stem, generate_random_suffix(), ext)
+    };
 
     // Determine the correct path for the messages file
     let msg_path = msg_file_for(chat);
@@ -750,13 +781,13 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     let hostname = hostname::get().map(|os| os.to_string_lossy().into_owned()).unwrap_or_else(|_| "unknown".to_string());
     let formatted_sender = format!("{}@{}", sender, hostname);
 
-    writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, safe_name)
+    writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, final_name)
         .map_err(|e| e.to_string())?;
 
     // Determine the base path for the media folder (named after the chat)
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
-    let absolute_path = base_path.join(&safe_name);
+    let absolute_path = base_path.join(&final_name);
     atomic_write(&absolute_path, data).map_err(|e| e.to_string())?;
     
     Ok(absolute_path.to_string_lossy().into_owned())
@@ -776,7 +807,7 @@ async fn save_media_file(app: AppHandle, chat_id: String, filename: String, data
     let safe_name = sanitize_file_name(&filename);
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
-    let absolute_path = base_path.join(&safe_name);
+    let absolute_path = base_path.join(&final_name);
     atomic_write(&absolute_path, &data).map_err(|e| e.to_string())?;
     
     Ok(absolute_path.to_string_lossy().into_owned())

@@ -17,6 +17,8 @@ export type LoadFn = (item: any) => Promise<ImageLoadResult>;
  * - Stable Keying: Tracks items by filePath to avoid redundant requests for the same file.
  * - Base64 Cache: Stores loaded images in memory to allow instant recovery 
  *   after chat refreshes without re-hitting the backend.
+ * - UI Stability: Using filePath as a key prevents images from "jumping" or 
+ *   disappearing when the message list is updated.
  */
 export class ImageLoader {
   private queue: any[] = [];
