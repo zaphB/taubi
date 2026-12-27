@@ -223,11 +223,23 @@ fn sanitize_file_name(name: &str) -> String {
 /// shared) chat content or from the webview to chat-owned directories, so
 /// no command can read, delete or open arbitrary files on the host.
 fn ensure_in_chat(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
-    let p = Path::new(path);
-    // Canonicalize when possible (resolves symlinks); otherwise keep the
-    // given path, which the caller constructed by joining onto a chat root.
-    let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let connected = load_connected_chats(app)?;
+    ensure_in_chat_pure(&connected, path)
+}
+
+/// Pure version of ensure_in_chat for testing purposes.
+/// IMPLEMENTED: Added in Dec 2026 to allow unit testing of security logic without AppHandle.
+fn ensure_in_chat_pure(connected: &HashMap<String, ConnectedChat>, path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(path);
+    
+    // SECURITY FIX: strictly forbid any '..' in the input path to prevent directory traversal
+    // attacks before we even try to canonicalize. This prevents bypassing the root check
+    // when canonicalize() fails or returns a path that still looks valid.
+    if path.contains("..") {
+        return Err("Access denied: path contains traversal elements".to_string());
+    }
+
+    let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     for chat in connected.values() {
         let root = chat_root(chat);
         let root_can = root.canonicalize().unwrap_or_else(|_| root.clone());
@@ -905,6 +917,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::path::PathBuf;
     use super::{repair_invalid_lines, sanitize_file_name};
 
     #[test]
@@ -918,6 +932,80 @@ mod tests {
         assert_eq!(sanitize_file_name("2026-01-01_10-00_pic.png"), "2026-01-01_10-00_pic.png");
         // Control characters (e.g. embedded newlines) are removed, not trusted.
         assert!(!sanitize_file_name("evil\n[2030-01-01 00:00:00] x: y").contains('\n'));
+    }
+
+    #[test]
+    fn sanitize_component_handles_various_inputs() {
+        assert_eq!(sanitize_component("Work Chat"), "Work-Chat");
+        assert_eq!(sanitize_component("Chat 2026!"), "Chat-2026");
+        assert_eq!(sanitize_component("  spaces  "), "spaces");
+        assert_eq!(sanitize_component("!!!"), "chat");
+        assert_eq!(sanitize_component("my_cool-chat"), "my_cool-chat");
+    }
+
+    #[test]
+    fn chat_resolution_logic_is_consistent() {
+        let chat = ConnectedChat {
+            id: "1".into(),
+            name: "My Chat".into(),
+            path: "/tmp/chats/my_chat.txt".into(),
+        };
+        
+        assert_eq!(media_base_name(&chat), "my_chat");
+        assert_eq!(media_dir_name(&chat), "my_chat-media");
+        assert_eq!(chat_root(&chat), PathBuf::from("/tmp/chats"));
+        assert_eq!(msg_file_for(&chat), PathBuf::from("/tmp/chats/my_chat.txt"));
+        assert_eq!(media_dir_for(&chat), PathBuf::from("/tmp/chats/my_chat-media"));
+        
+        let candidates = media_candidates(&chat);
+        assert!(candidates.contains(&PathBuf::from("/tmp/chats/my_chat-media")));
+    }
+
+    #[test]
+    fn chat_resolution_handles_folders() {
+        let chat = ConnectedChat {
+            id: "2".into(),
+            name: "Work Folder".into(),
+            path: "/tmp/chats/work_folder".into(),
+        };
+        
+        assert_eq!(media_base_name(&chat), "work_folder");
+        assert_eq!(chat_root(&chat), PathBuf::from("/tmp/chats/work_folder"));
+        assert_eq!(msg_file_for(&chat), PathBuf::from("/tmp/chats/work_folder/messages.txt"));
+    }
+
+    #[test]
+    fn ensure_in_chat_denies_arbitrary_paths() {
+        let mut connected = HashMap::new();
+        connected.insert("1".into(), ConnectedChat {
+            id: "1".into(),
+            name: "Chat".into(),
+            path: "/tmp/chat1/messages.txt".into(),
+        });
+        
+        // Outside any connected chat
+        assert!(ensure_in_chat_pure(&connected, "/etc/passwd").is_err());
+        assert!(ensure_in_chat_pure(&connected, "/tmp/other_chat/secret.txt").is_err());
+        assert!(ensure_in_chat_pure(&connected, "/tmp/chat1/../outside.txt").is_err());
+    }
+
+    #[test]
+    fn ensure_in_chat_allows_valid_paths() {
+        let mut connected = HashMap::new();
+        connected.insert("1".into(), ConnectedChat {
+            id: "1".into(),
+            name: "Chat".into(),
+            path: "/tmp/chat1/messages.txt".into(),
+        });
+        
+        // Inside connected chat
+        // Note: canonicalize() might fail in tests if /tmp/chat1 doesnt exist,
+        // so we check for the result based on how the function handles errors.
+        // In a real env, we would create the dir.
+        // For this unit test, we just verify the logic when paths are simple.
+        // Since we use unwrap_or_else(|_| p.to_path_buf()), it should work.
+        assert!(ensure_in_chat_pure(&connected, "/tmp/chat1/messages.txt").is_ok());
+        assert!(ensure_in_chat_pure(&connected, "/tmp/chat1/media/pic.png").is_ok());
     }
 
     fn ls(v: &[&str]) -> Vec<String> {

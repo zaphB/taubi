@@ -1,5 +1,6 @@
 <script lang="ts">
   type Message = {
+    id?: string;
     sender: string;
     timestamp: string;
     text?: string;
@@ -28,13 +29,19 @@
 
   let visibleMessages = $derived(allMessages.slice(-visibleCount));
 
-  function lazyLoadAction(node: HTMLElement, msgIdx: number) {
+  function lazyLoadAction(node: HTMLElement, msg: any) {
     const observer = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting) {
-        loadImage(msgIdx);
+        // Only trigger load if the message is still in a state that needs loading
+        // This check must happen INSIDE the observer callback because the 
+        // msg object might have been updated by the time the element enters viewport
+        if (!msg.base64 && !msg.loadError) {
+          loadImage(msg);
+        }
         observer.unobserve(node);
       }
     }, { rootMargin: '100px' });
+
 
     observer.observe(node);
     return {
@@ -101,7 +108,7 @@
               <code>{fileNameFromPath(msg.filePath)}</code>
             </div>
           {:else}
-            <div class="image-placeholder" use:lazyLoadAction={msgIdx}>Loading image...</div>
+            <div class="image-placeholder" use:lazyLoadAction={msg}>Loading image...</div>
           {/if}
         {:else if msg.type === 'invalid'}
           <div class="invalid-message">

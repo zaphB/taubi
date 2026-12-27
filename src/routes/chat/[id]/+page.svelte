@@ -9,6 +9,7 @@
   import { openUrl, revealItemInDir, openPath } from "@tauri-apps/plugin-opener";
   import { onMount, tick } from "svelte";
   import { page } from '$app/stores';
+  import { updateMessageInArray } from '$lib/messageUtils';
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
   import katex from 'katex';
@@ -16,11 +17,13 @@
   import * as pdfjs from 'pdfjs-dist';
   import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
   import MessageView from '$lib/components/MessageView.svelte';
+  import { ImageLoader } from '$lib/imageLoader';
 
   // Set up PDF.js worker
   pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
   type Message = {
+    id?: string;
     sender: string;
     timestamp: string;
     text?: string;
@@ -300,47 +303,123 @@
     panY = 0;
   }
 
+  async function scrollToBottomIfNear() {
+    if (!chatBoxEl) return;
+    const wasAtBottom = (chatBoxEl.scrollHeight - chatBoxEl.scrollTop - chatBoxEl.clientHeight < 150);
+    
+    // Use requestAnimationFrame to ensure the browser has performed the layout pass
+    // for newly rendered images/content before we calculate scrollHeight.
+    requestAnimationFrame(async () => {
+      await tick();
+      if (wasAtBottom) {
+        chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
+      }
+    });
+  }
+
   async function refreshChat() {
     if (!chatId) return;
     try {
       const loaded = await invoke<Message[]>("load_chat", { chatId });
-      // We only load the core data now. Base64 is handled by Lazy Loading in the view.
-      allMessages = [...loaded];
-      await tick();
-      if (chatBoxEl) {
-        chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
-      }
+      
+      allMessages = loaded.map((m, i) => {
+        // IMPLEMENTED (Dec 2026): Stable ID Mapping
+        // We map Backend messages to stable IDs immediately. This is critical because:
+        // 1. The ImageLoader needs a constant ID to update the message once the async load finishes.
+        // 2. If we used the loop index 'i', any new message would shift all IDs, causing
+        //    already-loading images to 'lose' their target message and never appear.
+        const stableId = m.id || m.filePath || `msg-${m.timestamp}-${i}`;
+        return { ...m, id: stableId };
+      });
+      
+      await scrollToBottomIfNear();
     } catch (e) {
       status = "Error loading chat: " + e;
     }
   }
 
-  async function loadImage(msgIdx: number) {
-    const msg = allMessages[msgIdx];
-    if (!msg || msg.type !== 'image' || msg.base64 || msg.loadError) return;
-
+    const loader = new ImageLoader(async (msg) => {
+    console.log(`[ImageLoader] Processing message:`, msg);
+    if (!msg) {
+      console.warn(`[ImageLoader] No message provided`);
+      return { success: false };
+    }
+    if (msg.type !== 'image') {
+      console.log(`[ImageLoader] Msg is not an image`);
+      return { success: false };
+    }
+    if (msg.base64) {
+      console.log(`[ImageLoader] Msg already has base64`);
+      return { success: false };
+    }
+    if (msg.loadError) {
+      console.log(`[ImageLoader] Msg has loadError`);
+      return { success: false };
+    }
+    
     try {
       if (msg.filePath) {
+        // 1. Check if we have a cached version of this file
+        const cachedB64 = loader.getCached(msg.filePath);
+        if (cachedB64) {
+          console.log(`[ImageLoader] Using cached version for ${msg.filePath}`);
+          const result = updateMessageInArray(allMessages, msg, { base64: cachedB64, loadError: false });
+          if (!result.success) {
+            console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
+            return { success: false };
+          }
+          await scrollToBottomIfNear();
+          return { success: true };
+        }
+
+        console.log(`[ImageLoader] Loading filePath: ${msg.filePath}`);
         const ext = fileExt(msg.filePath);
         if (isDisplayableImage(msg.filePath)) {
           const b64 = await invoke<string>("get_image_base64", { path: msg.filePath });
-          allMessages[msgIdx] = { ...msg, base64: b64, loadError: false };
+          console.log(`[ImageLoader] Successfully loaded image`);
+          
+          // Save to cache
+          loader.setCached(msg.filePath, b64);
+          
+          const result = updateMessageInArray(allMessages, msg, { base64: b64, loadError: false });
+          if (!result.success) {
+            console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
+            return { success: false };
+          }
+          
+          await scrollToBottomIfNear();
+          return { success: true };
         } else if (ext === 'pdf') {
-          // PDF logic remains but simplified for lazy load
           const b64 = await invoke<string>("get_file_base64", { path: msg.filePath });
           const preview = await generatePdfPreview(b64);
-          allMessages[msgIdx] = { 
-            ...msg, 
+          console.log(`[ImageLoader] Successfully loaded PDF preview`);
+          
+          // PDFs can also be cached if you wish, but for now just images
+          const result = updateMessageInArray(allMessages, msg, { 
             base64: preview || undefined, 
             loadError: !preview, 
             isFile: !preview 
-          };
+          });
+          if (!result.success) {
+            console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
+            return { success: false };
+          }
+          
+          await scrollToBottomIfNear();
+          return { success: true };
         }
       }
     } catch (e) {
-      console.error(`Failed to lazy load image ${msg?.filePath}:`, e);
-      allMessages[msgIdx] = { ...msg, loadError: true };
+      console.error(`[ImageLoader] Failed to load message:`, e);
+      updateMessageInArray(allMessages, msg, { loadError: true });
+      return { success: false, error: e };
     }
+    return { success: false };
+  });
+
+  function queueImageLoad(msg: any) {
+    console.log(`[ImageLoader] Queueing message:`, msg);
+    loader.queueLoad(msg);
   }
 
   async function setupWatcher() {
@@ -422,6 +501,7 @@
     if (!messageText.trim() || !chatId) return;
     
     const newMsg: Message = {
+      id: crypto.randomUUID(),
       sender,
       timestamp: new Date().toISOString(),
       text: messageText,
@@ -436,7 +516,9 @@
     // Scroll to the new message immediately
     await tick();
     if (chatBoxEl) {
-      chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
+      requestAnimationFrame(() => {
+        chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
+      });
     }
 
     try {
@@ -702,7 +784,7 @@
       {fileNameFromPath}
       {fileExt}
       {parseMarkdown}
-      {loadImage}
+      loadImage={queueImageLoad}
       onImageClick={(msg, index) => {
         fullscreenIndex = index;
         resetZoom();
