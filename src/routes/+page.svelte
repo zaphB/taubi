@@ -231,12 +231,14 @@
     window.removeEventListener("pointermove", handleDragPointerMove);
   }
 
-  $effect(() => {
-    const mode = sortMode;
-    invoke("save_sort_mode", { mode }).catch((e) =>
-      console.error("Failed to save sort mode:", e)
-    );
-  });
+  async function updateSortMode(mode: "alpha" | "newest" | "manual") {
+    sortMode = mode;
+    try {
+      await invoke("save_sort_mode", { mode });
+    } catch (e) {
+      console.error("Failed to save sort mode:", e);
+    }
+  }
 
   onMount(() => {
     let unlistenList: (() => void) | undefined;
@@ -288,9 +290,9 @@
     <div class="sort-controls">
       <span class="sort-label">Sort by:</span>
       <div class="sort-toggle-group">
-        <button class={sortMode === 'alpha' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'alpha'}>Alphabetical</button>
-        <button class={sortMode === 'newest' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'newest'}>Newest</button>
-        <button class={sortMode === 'manual' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => sortMode = 'manual'}>Manual</button>
+        <button class={sortMode === 'alpha' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => updateSortMode('alpha')}>Alphabetical</button>
+        <button class={sortMode === 'newest' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => updateSortMode('newest')}>Newest</button>
+        <button class={sortMode === 'manual' ? 'sort-toggle-btn active' : 'sort-toggle-btn'} onclick={() => updateSortMode('manual')}>Manual</button>
       </div>
     </div>
   </div>
