@@ -306,6 +306,10 @@
       const loaded = await invoke<Message[]>("load_chat", { chatId });
       // We only load the core data now. Base64 is handled by Lazy Loading in the view.
       allMessages = [...loaded];
+      await tick();
+      if (chatBoxEl) {
+        chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
+      }
     } catch (e) {
       status = "Error loading chat: " + e;
     }
@@ -429,6 +433,12 @@
     const currentText = messageText;
     messageText = "";
 
+    // Scroll to the new message immediately
+    await tick();
+    if (chatBoxEl) {
+      chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
+    }
+
     try {
       await invoke("save_message", { 
         chatId, 
@@ -451,15 +461,16 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_`;
   }
 
-  function uploadFile(file: File): Promise<void> {
-    const storedName = timestampPrefix() + file.name;
+  function uploadFile(file: File | Blob): Promise<void> {
+    const fileName = (file as File).name || 'pasted_image.png';
+    const storedName = timestampPrefix() + fileName;
     const reader = new FileReader();
     return new Promise((resolve) => {
       reader.onload = async () => {
         try {
           const arrayBuffer = reader.result as ArrayBuffer;
           const uint8Array = new Uint8Array(arrayBuffer);
-          await invoke<string>("save_file", {
+          await invoke<string>("post_media_file", {
             chatId,
             sender,
             filename: storedName,
@@ -500,6 +511,26 @@
       }
       await refreshChat();
       return;
+    }
+
+    // Handle image blobs (e.g. from screenshots)
+    const items = clipboardEvent.clipboardData?.items;
+    if (items) {
+      let hasImages = false;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            hasImages = true;
+            await uploadFile(blob);
+          }
+        }
+      }
+      if (hasImages) {
+        clipboardEvent.preventDefault();
+        await refreshChat();
+        return;
+      }
     }
 
     try {

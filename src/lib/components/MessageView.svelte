@@ -86,8 +86,8 @@
             </button>
           {:else if msg.base64}
             <button class="img-trigger" 
-              onclick={() => onImageClick(msg, index)}
-              onkeydown={(e) => e.key === "Enter" && onImageClick(msg, index)}
+              onclick={() => onImageClick(msg, msgIdx)}
+              onkeydown={(e) => e.key === "Enter" && onImageClick(msg, msgIdx)}
               oncontextmenu={(e) => onImageRightClick(e, msg.filePath || "")}>
               <img 
                 src={msg.base64} 
@@ -119,8 +119,6 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
-    overflow-y: auto;
-    height: 100%;
     padding: 1rem 0;
   }
 

@@ -750,6 +750,11 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     Ok(absolute_path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+async fn post_media_file(app: AppHandle, chat_id: String, sender: String, filename: String, data: Vec<u8>) -> Result<String, String> {
+    save_file_internal(&app, &chat_id, &sender, &filename, &data)
+}
+
 /// Saves a binary file to the chat's 'media' folder without logging it in messages.txt.
 #[tauri::command]
 async fn save_media_file(app: AppHandle, chat_id: String, filename: String, data: Vec<u8>) -> Result<String, String> {
@@ -887,7 +892,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard::init())
         .invoke_handler(tauri::generate_handler![
-            save_message, save_media_file, load_chat, 
+            save_message, save_media_file, post_media_file, load_chat, 
             watch_chat, list_connected_chats, get_image_base64, get_file_base64,
             add_connected_chat, remove_connected_chat, delete_file,
             load_manual_order, save_manual_order, load_sender, save_sender,
