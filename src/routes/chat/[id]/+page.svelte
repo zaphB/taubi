@@ -183,14 +183,6 @@
   });
 
 
-  function shortenPath(path: string): string {
-    if (!path) return "";
-    const parts = path.split(/[\\/]/);
-    if (parts.length <= 3) return path;
-    const fileName = parts.pop() || "";
-    const root = parts.shift() || "";
-    return `${root}/.../${fileName}`;
-  }
 
   async function fetchChatPath() {
     try {
@@ -845,7 +837,7 @@
     <a href="/" class="back-btn" title="Back to Chats">
       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
     </a>
-    <h1 class="title">Chat: {shortenPath(chatPath) || chatId}</h1>
+    <h1 class="title" title={chatPath || chatId}>{chatPath || chatId}</h1>
     <div style="width: 24px"></div>
   </div>
 
@@ -998,6 +990,9 @@
   .title {
     margin: 0;
     font-size: 1.5rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .back-btn {
