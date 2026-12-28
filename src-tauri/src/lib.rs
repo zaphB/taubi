@@ -435,13 +435,18 @@ async fn save_sort_mode(app: AppHandle, mode: String) -> Result<(), String> {
 async fn load_sender(app: AppHandle) -> Result<String, String> {
     let mut path = app.path().app_data_dir().map_err(|e| e.to_string())?;
     path.push("sender.txt");
+    
+    let default_user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "User".to_string());
+
     if !path.exists() {
-        return Ok("User".to_string());
+        return Ok(default_user);
     }
     let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let trimmed = content.trim().to_string();
     if trimmed.is_empty() {
-        Ok("User".to_string())
+        Ok(default_user)
     } else {
         Ok(trimmed)
     }
