@@ -454,11 +454,22 @@ async fn load_sender(app: AppHandle) -> Result<String, String> {
 
 /// Persists the sender/user name to app data so it survives restarts.
 #[tauri::command]
-async fn save_sender(app: AppHandle, sender: String) -> Result<(), String> {
+async fn save_sender(app: AppHandle, sender: String) -> Result<String, String> {
     let mut path = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     path.push("sender.txt");
-    atomic_write(&path, sender.as_bytes()).map_err(|e| e.to_string())
+
+    let trimmed = sender.trim();
+    let final_sender = if trimmed.is_empty() {
+        std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "User".to_string())
+    } else {
+        trimmed.to_string()
+    };
+
+    atomic_write(&path, final_sender.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(final_sender)
 }
 
 /// The shared message format uses this timestamp layout.

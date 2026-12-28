@@ -191,10 +191,12 @@
       console.error("Failed to load sender:", e);
     }
   }
-  function saveSender() {
-    invoke("save_sender", { sender }).catch((e) =>
-      console.error("Failed to save sender:", e)
-    );
+  async function saveSender() {
+    try {
+      sender = await invoke<string>("save_sender", { sender });
+    } catch (e) {
+      console.error("Failed to save sender:", e);
+    }
   }
   function renderKatex(tex: string, displayMode: boolean): string {
     try {
