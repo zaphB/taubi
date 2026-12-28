@@ -312,7 +312,7 @@
 </script>
 
 <main class="container">
-  <h1 class="title">Taubi Chat Poster</h1>
+  <h1 class="title">Taubi Chat</h1>
   <p class="subtitle">Connect your chats from anywhere on your disk</p>
 
   <div class="controls">
