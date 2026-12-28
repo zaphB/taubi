@@ -402,16 +402,8 @@
       Would you like to recreate it or remove it from the list?</p>
       <div class="confirm-btns">
         <button class="cancel-btn" onclick={() => missingChat = null}>Cancel</button>
-        <button class="confirm-btn" style="background: var(--accent-color);" onclick={async () => {
-          await invoke("add_connected_chat", { name: missingChat.name, path: missingChat.path });
-          missingChat = null;
-          await loadChats();
-        }}>Recreate</button>
-        <button class="confirm-btn" onclick={async () => {
-          await invoke("remove_connected_chat", { id: missingChat.id });
-          missingChat = null;
-          await loadChats();
-        }}>Remove</button>
+        <button class="confirm-btn" style="background: var(--accent-color);" onclick={recreateMissingChat}>Recreate</button>
+        <button class="confirm-btn" onclick={removeMissingChat}>Remove</button>
       </div>
     </div>
   </div>
