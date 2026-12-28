@@ -1,17 +1,5 @@
 /// This module implements the core backend logic for Taubi.
 ///
-/// LESSONS LEARNED & ARCHITECTURAL DECISIONS:
-/// 1. FILENAME COLLISIONS: To prevent files from being overwritten when uploaded
-///    within the same second (especially via taubpy.sendPlot), a 4-char random
-///    alphanumeric suffix is appended to all media files.
-/// 2. BINARY TRANSFER: Large files must be sent as Vec<u8> (Uint8Array in JS).
-///    Converting these to JSON arrays (e.g., Array.from()) causes massive
-///    memory spikes and blocks the Tauri IPC bridge.
-/// 3. SECURITY: All paths are strictly sanitized. Directory traversal (..) is
-///    explicitly forbidden to prevent access to files outside connected chats.
-/// 4. SYNC: A background worker handles conflict resolution with random back-off
-///    to prevent "thundering herd" issues in shared filesystems.
-///
 /// It handles the connection between the Tauri frontend and the local filesystem,
 /// providing secure access to chat files, media management, and filesystem
 /// watching to keep the UI in sync with shared chat files.
@@ -230,15 +218,9 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// Generates a random 4-character alphanumeric suffix to prevent filename collisions.
 fn generate_random_suffix() -> String {
-    use rand::{distributions::Alphanumeric, Rng};
-    let s: String = rand::thread_rng()
-        .sample_iter(&Alphanumeric)
-        .take(4)
-        .map(char::from)
-        .collect();
-    s.to_lowercase()
+    let r = rand::random::<u32>();
+    format!("{:04x}", r & 0xFFFF)
 }
 
 /// Ensures the given path lives inside the directory of one of the connected
@@ -572,6 +554,19 @@ fn repair_invalid_lines(raw_lines: &[String]) -> Vec<String> {
 /// Invalid message lines are auto-repaired (see repair_invalid_lines) and the
 /// repaired line is written back to the chat file immediately.
 #[tauri::command]
+async fn save_file_to_location(source_path: String, dest_path: String) -> Result<(), String> {
+    fs::copy(&source_path, &dest_path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_chat_path(app: AppHandle, chat_id: String) -> Result<String, String> {
+    let connected = load_connected_chats(&app)?;
+    let chat = connected.get(&chat_id).ok_or("Chat not found")?;
+    Ok(chat.path.clone())
+}
+
+#[tauri::command]
 async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, String> {
     let connected = load_connected_chats(&app)?;
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
@@ -760,18 +755,19 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     // The filename may originate from the webview: confine it to a single
     // safe component so file writes can never escape the media directory.
     let safe_name = sanitize_file_name(filename);
-    let p = Path::new(&safe_name);
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(\"file\");
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or(\"\");
+    
+    let p = std::path::Path::new(&safe_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
     let final_name = if ext.is_empty() {
-        format!(\"{}_{}\", stem, generate_random_suffix())
+        format!("{}_{}", stem, generate_random_suffix())
     } else {
-        format!(\"{}_{}.{}\", stem, generate_random_suffix(), ext)
+        format!("{}_{}.{}", stem, generate_random_suffix(), ext)
     };
 
     // Determine the correct path for the messages file
     let msg_path = msg_file_for(chat);
-
+    
     let mut msg_file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -780,10 +776,10 @@ fn save_file_internal(app: &AppHandle, chat_id: &str, sender: &str, filename: &s
     
     let hostname = hostname::get().map(|os| os.to_string_lossy().into_owned()).unwrap_or_else(|_| "unknown".to_string());
     let formatted_sender = format!("{}@{}", sender, hostname);
-
+    
     writeln!(msg_file, "[{}] {}: FILE:{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), formatted_sender, final_name)
         .map_err(|e| e.to_string())?;
-
+    
     // Determine the base path for the media folder (named after the chat)
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
@@ -805,6 +801,16 @@ async fn save_media_file(app: AppHandle, chat_id: String, filename: String, data
     let chat = connected.get(&chat_id).ok_or("Chat not found")?;
     
     let safe_name = sanitize_file_name(&filename);
+    
+    let p = std::path::Path::new(&safe_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let final_name = if ext.is_empty() {
+        format!("{}_{}", stem, generate_random_suffix())
+    } else {
+        format!("{}_{}.{}", stem, generate_random_suffix(), ext)
+    };
+
     let base_path = media_dir_for(chat);
     fs::create_dir_all(&base_path).map_err(|e| e.to_string())?;
     let absolute_path = base_path.join(&final_name);
@@ -935,7 +941,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard::init())
         .invoke_handler(tauri::generate_handler![
-            save_message, save_media_file, post_media_file, load_chat, 
+            save_message, save_media_file, post_media_file, load_chat, get_chat_path, save_file_to_location,
             watch_chat, list_connected_chats, get_image_base64, get_file_base64,
             add_connected_chat, remove_connected_chat, delete_file,
             load_manual_order, save_manual_order, load_sender, save_sender,

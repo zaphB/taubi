@@ -11,10 +11,11 @@
    *   retry logic to handle files that are still being written to disk.
    * 
    * This page displays a specific chat's messages and allows sending new messages
-   * and mirroring files to the local filesystem.
+   * and posting files to the local filesystem.
    */
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { save } from "@tauri-apps/plugin-dialog";
   import { openUrl, revealItemInDir, openPath } from "@tauri-apps/plugin-opener";
   import { onMount, tick } from "svelte";
   import { page } from '$app/stores';
@@ -99,6 +100,7 @@
 
   // --- State ---
   let chatId = $derived($page.params.id);
+  let chatPath = $state("");
   let messageText = $state("");
   let sender = $state("User");
   let allMessages = $state<Message[]>([]);
@@ -180,6 +182,39 @@
     return () => clearInterval(interval);
   });
 
+
+  function shortenPath(path: string): string {
+    if (!path) return "";
+    const parts = path.split(/[\\/]/);
+    if (parts.length <= 3) return path;
+    const fileName = parts.pop() || "";
+    const root = parts.shift() || "";
+    return `${root}/.../${fileName}`;
+  }
+
+  async function fetchChatPath() {
+    try {
+      chatPath = await invoke<string>("get_chat_path", { chatId });
+    } catch (e) {
+      console.error("Failed to fetch chat path:", e);
+    }
+  }
+
+  async function handleSaveAs() {
+    if (!fullscreenImg?.filePath) return;
+    try {
+      const destPath = await save({
+        filters: [{ name: "Files", extensions: [fileExt(fullscreenImg.filePath)] }],
+        defaultPath: fileNameFromPath(fullscreenImg.filePath)
+      });
+      if (destPath) {
+        await invoke("save_file_to_location", { sourcePath: fullscreenImg.filePath, destPath });
+        alert("File saved successfully!");
+      }
+    } catch (e) {
+      console.error("Save As failed:", e);
+    }
+  }
   async function loadSender() {
     try {
       sender = await invoke<string>("load_sender");
@@ -212,8 +247,8 @@
       };
 
       let processed = text;
-      processed = processed.replace(/\\$\\$\\$([\\s\\S]+?)\\$\\\\$/g, (_m, tex) => stash(renderKatex(tex, true)));
-      processed = processed.replace(/\\$([^$\\n]+?)\\$/g, (_m, tex) => stash(renderKatex(tex, false)));
+      processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => stash(renderKatex(tex, true)));
+      processed = processed.replace(/\$([^$\n]+?)\$/g, (_m, tex) => stash(renderKatex(tex, false)));
 
       const html = marked.parse(processed, { breaks: true });
       if (typeof html !== 'string') {
@@ -221,10 +256,10 @@
         return text;
       }
 
-      // Chat files are mirrored from other hosts and must never execute
+      // Chat files are posted from other hosts and must never execute
       // markup: strip everything DOMPurify considers unsafe (scripts,
       // event handlers, javascript: URLs, ...) before injecting via @html.
-      const safe = DOMPurify.sanitize(html.replace(/MATHPLACEHOLDER(\\d+)/g, (_m, i) => mathStore[Number(i)] ?? ''));
+      const safe = DOMPurify.sanitize(html.replace(/MATHPLACEHOLDER(\d+)/g, (_m, i) => mathStore[Number(i)] ?? ''));
       return safe;
     } catch (e) {
       console.error("Markdown parse error:", e);
@@ -486,6 +521,7 @@
 
   onMount(() => {
     loadSender();
+    fetchChatPath();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -493,7 +529,10 @@
         contextMenu = null;
       }
 
-      if (fullscreenIndex !== null) {
+      if (e.ctrlKey && e.key === 's') {
+        e.preventDefault();
+        handleSaveAs();
+      } else if (fullscreenIndex !== null) {
         if (e.key === 'ArrowRight') {
           e.preventDefault();
           nextImage();
@@ -605,7 +644,7 @@
             filename: storedName,
             data: uint8Array,
           });
-          status = `File ${storedName} mirrored!`;
+          status = `File ${storedName} posted!`;
         } catch (e) {
           status = "Error saving file: " + e;
         }
@@ -806,7 +845,7 @@
     <a href="/" class="back-btn" title="Back to Chats">
       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
     </a>
-    <h1 class="title">Chat: {chatId}</h1>
+    <h1 class="title">Chat: {shortenPath(chatPath) || chatId}</h1>
     <div style="width: 24px"></div>
   </div>
 

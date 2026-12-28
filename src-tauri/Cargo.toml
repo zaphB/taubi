@@ -22,7 +22,7 @@ chrono = "0.4"
 notify = "6.1.1"
 base64 = "0.22"
 tauri-plugin-clipboard = "2.1.11"
-rand = "0.10.5"
+rand = { version = "0.10.5", features = ["std"] }
 tokio = { version = "1.55.0", features = ["full"] }
 hostname = "0.4.2"
 
