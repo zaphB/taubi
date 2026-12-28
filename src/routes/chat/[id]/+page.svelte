@@ -535,7 +535,7 @@
   });
 
   onMount(() => {
-    messageInputEl?.focus();
+    tick().then(() => messageInputEl?.focus());
     loadSender();
     fetchChatPath();
 
