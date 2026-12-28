@@ -39,7 +39,7 @@
   async function recreateMissingChat() {
     if (!missingChat) return;
     try {
-      await invoke("add_connected_chat", { name: missingChat.name, path: missingChat.path });
+      await invoke("recreate_chat_file", { path: missingChat.path });
       missingChat = null;
       await loadChats();
     } catch (e) {

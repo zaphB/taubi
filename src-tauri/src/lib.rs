@@ -349,6 +349,18 @@ async fn add_connected_chat(app: AppHandle, name: String, path: String) -> Resul
 
 /// Removes a chat from the connected list. Does NOT delete files from disk.
 #[tauri::command]
+async fn recreate_chat_file(app: AppHandle, path: String) -> Result<(), String> {
+    let path_buf = PathBuf::from(&path);
+    if !path_buf.exists() {
+        if let Some(parent) = path_buf.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::File::create(&path_buf).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn remove_connected_chat(app: AppHandle, id: String) -> Result<(), String> {
     let mut connected = load_connected_chats(&app)?;
     connected.remove(&id);
@@ -947,7 +959,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_message, save_media_file, post_media_file, load_chat, get_chat_path, save_file_to_location,
             watch_chat, list_connected_chats, get_image_base64, get_file_base64,
-            add_connected_chat, remove_connected_chat, delete_file,
+            add_connected_chat, recreate_chat_file, remove_connected_chat, delete_file,
             load_manual_order, save_manual_order, load_sender, save_sender,
             load_sort_mode, save_sort_mode,
             post_file_from_path, clipboard_has_files, clipboard_read_files, get_file_size
