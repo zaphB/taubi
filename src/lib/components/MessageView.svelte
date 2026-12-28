@@ -15,7 +15,6 @@
   let { 
     allMessages = $bindable([]), 
     visibleCount = $bindable(50), 
-    debugMode = $bindable(false),
     outOfOrderFlags = [],
     onImageClick = (msg: Message, index: number) => {},
     onImageRightClick = (e: MouseEvent, path: string) => {},
@@ -25,6 +24,7 @@
     fileExt = (path?: string) => "",
     parseMarkdown = (text: string | undefined) => "",
     loadImage = (idx: number) => {},
+    imageScale = 1,
   } = $props();
 
   let visibleMessages = $derived(allMessages.slice(-visibleCount));
@@ -53,13 +53,9 @@
 </script>
 
 <div class="chat-box">
-  {#if debugMode}
-    <pre class="debug-view">{JSON.stringify(allMessages, null, 2)}</pre>
-  {/if}
-  
-  {#if !debugMode && allMessages.length === 0}
+  {#if allMessages.length === 0}
     <div class="empty-state">No messages loaded yet...</div>
-  {:else if !debugMode}
+  {:else}
     {#each visibleMessages as msg, index}
       {@const msgIdx = allMessages.length - visibleMessages.length + index}
       <div 
@@ -97,6 +93,7 @@
               onkeydown={(e) => e.key === "Enter" && onImageClick(msg, msgIdx)}
               oncontextmenu={(e) => onImageRightClick(e, msg.filePath || "")}>
               <img 
+                style="max-width: {300 * imageScale}px; max-height: {300 * imageScale}px;"
                 src={msg.base64} 
                 alt="Chat image from {msg.sender}" 
                 class="chat-image" 

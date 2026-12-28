@@ -28,10 +28,8 @@
   import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
   import MessageView from '$lib/components/MessageView.svelte';
   import { ImageLoader } from '$lib/imageLoader';
-
   // Set up PDF.js worker
   pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker;
-
   type Message = {
     id?: string;
     sender: string;
@@ -44,7 +42,6 @@
     isFile?: boolean;
     fileSize?: number;
   };
-
   /**
    * Generates a Base64 image preview of the first page of a PDF.
    */
@@ -55,19 +52,15 @@
       for (let i = 0; i < binaryString.length; i++) {
         bytes[i] = binaryString.charCodeAt(i);
       }
-
       const loadingTask = pdfjs.getDocument({ data: bytes });
       const pdf = await loadingTask.promise;
       const page = await pdf.getPage(1);
-      
       const viewport = page.getViewport({ scale: 5 }); // Higher res for preview
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d');
       if (!context) return null;
-
       canvas.height = viewport.height;
       canvas.width = viewport.width;
-
       await page.render({ canvasContext: context, viewport, canvas }).promise;
       return canvas.toDataURL('image/jpeg', 0.7);
     } catch (e) {
@@ -75,21 +68,16 @@
       return null;
     }
   }
-
   const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif'];
-
   function fileExt(path?: string): string {
     return path?.split('.').pop()?.toLowerCase() ?? '';
   }
-
   function isDisplayableImage(path?: string): boolean {
     return IMAGE_EXTENSIONS.includes(fileExt(path));
   }
-
   function fileNameFromPath(path?: string): string {
     return path?.split(/[\\/]/).pop() || '';
   }
-
   function formatBytes(n?: number): string {
     if (n === undefined) return "";
     if (n < 1024) return `${n} B`;
@@ -97,7 +85,6 @@
     if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
     return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
-
   // --- State ---
   let chatId = $derived($page.params.id);
   let chatPath = $state("");
@@ -120,41 +107,36 @@
     return flags;
   });
   let status = $state("");
-  let debugMode = $state(false);
+// debugMode removed
   let chatBoxEl = $state<HTMLElement | null>(null);
+  let imageScale = $state(1);
   let messageInputEl = $state<HTMLTextAreaElement | null>(null);
   let isAtBottomState = $state(false);
   let isLoading = false;
   let lastLoadEndTime = 0;
   let lastLoadDuration = 0;
-
   // Textarea resize state
   let textareaHeight = $state(40); // Initial height in px
   let isResizing = $state(false);
-
   function startResize(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     isResizing = true;
     const startY = e.clientY;
     const startH = textareaHeight;
-
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isResizing) return;
       const deltaY = startY - moveEvent.clientY;
       textareaHeight = Math.max(40, Math.min(1600, startH + deltaY));
     };
-
     const onMouseUp = () => {
       isResizing = false;
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
-
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
   }
-
   $effect(() => {
     const count = allMessages.length;
     if (chatBoxEl && count > 0) {
@@ -163,7 +145,6 @@
       });
     }
   });
-
   $effect(() => {
     if (status) {
       const timer = setTimeout(() => {
@@ -172,7 +153,6 @@
       return () => clearTimeout(timer);
     }
   });
-
   $effect(() => {
     const interval = setInterval(() => {
       if (isAtBottomState && visibleCount > 100) {
@@ -182,9 +162,6 @@
     }, 10000);
     return () => clearInterval(interval);
   });
-
-
-
   async function fetchChatPath() {
     try {
       chatPath = await invoke<string>("get_chat_path", { chatId });
@@ -192,7 +169,6 @@
       console.error("Failed to fetch chat path:", e);
     }
   }
-
   async function handleSaveAs() {
     if (!fullscreenImg?.filePath) return;
     try {
@@ -215,13 +191,11 @@
       console.error("Failed to load sender:", e);
     }
   }
-
   function saveSender() {
     invoke("save_sender", { sender }).catch((e) =>
       console.error("Failed to save sender:", e)
     );
   }
-
   function renderKatex(tex: string, displayMode: boolean): string {
     try {
       return katex.renderToString(tex.trim(), { displayMode, throwOnError: false });
@@ -229,7 +203,6 @@
       return displayMode ? `$$${tex}$$` : `$${tex}$`;
     }
   }
-
   function parseMarkdown(text: string | undefined) {
     if (!text) return "";
     try {
@@ -238,17 +211,14 @@
         mathStore.push(html);
         return `MATHPLACEHOLDER${mathStore.length - 1}`;
       };
-
       let processed = text;
       processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => stash(renderKatex(tex, true)));
       processed = processed.replace(/\$([^$\n]+?)\$/g, (_m, tex) => stash(renderKatex(tex, false)));
-
       const html = marked.parse(processed, { breaks: true });
       if (typeof html !== 'string') {
         console.warn("marked.parse returned non-string:", html);
         return text;
       }
-
       // Chat files are posted from other hosts and must never execute
       // markup: strip everything DOMPurify considers unsafe (scripts,
       // event handlers, javascript: URLs, ...) before injecting via @html.
@@ -259,7 +229,6 @@
       return text || "";
     }
   }
-
   // Image Viewer State
   let fullscreenIndex = $state<number | null>(null);
   let fullscreenImg = $derived(fullscreenIndex !== null ? allMessages[fullscreenIndex] : null);
@@ -269,12 +238,10 @@
   let lastMouseX = $state(0);
   let lastMouseY = $state(0);
   let contextMenu = $state<{ x: number, y: number, path: string } | null>(null);
-
   // Handles zooming in the image viewer, centering the zoom on the mouse cursor
   function applyZoom(delta: number, mouseX: number, mouseY: number) {
     const oldZoom = zoom;
     zoom = Math.max(1, Math.min(15, zoom + delta));
-    
     if (zoom === 1) {
       panX = 0;
       panY = 0;
@@ -285,17 +252,14 @@
       panY += relY * (oldZoom - zoom);
     }
   }
-
   function getImageMessages() {
     return allMessages.filter(m => m.type === 'image' && m.base64);
   }
-
   // Scrolls to a specific message, loading more history if necessary
   async function scrollToMessage(index: number) {
     if (!chatBoxEl) return;
     const target = chatBoxEl;
     const viewportHeight = target.clientHeight;
-
     while (true) {
       const element = target.querySelector(`[data-msg-idx="${index}"]`) as HTMLElement;
       if (element) {
@@ -303,7 +267,6 @@
         customSmoothScroll(target, Math.max(0, targetScroll), 600);
         break;
       }
-
       if (index < allMessages.length - visibleCount) {
         const batchSize = Math.floor(50 + 1.5 * visibleCount);
         visibleCount = Math.min(allMessages.length, visibleCount + batchSize);
@@ -313,7 +276,6 @@
       }
     }
   }
-
   async function nextImage() {
     const imgs = getImageMessages();
     if (fullscreenIndex === null || imgs.length === 0) return;
@@ -323,7 +285,6 @@
     resetZoom();
     await scrollToMessage(fullscreenIndex);
   }
-
   async function prevImage() {
     const imgs = getImageMessages();
     if (fullscreenIndex === null || imgs.length === 0) return;
@@ -333,17 +294,14 @@
     resetZoom();
     await scrollToMessage(fullscreenIndex);
   }
-
   function resetZoom() {
     zoom = 1;
     panX = 0;
     panY = 0;
   }
-
   async function scrollToBottomIfNear() {
     if (!chatBoxEl) return;
     const wasAtBottom = (chatBoxEl.scrollHeight - chatBoxEl.scrollTop - chatBoxEl.clientHeight < 150);
-    
     // Use requestAnimationFrame to ensure the browser has performed the layout pass
     // for newly rendered images/content before we calculate scrollHeight.
     requestAnimationFrame(async () => {
@@ -353,7 +311,6 @@
       }
     });
   }
-
   let refreshTimeout: number | null = null;
   async function debouncedRefreshChat() {
     if (refreshTimeout) clearTimeout(refreshTimeout);
@@ -362,19 +319,15 @@
       refreshTimeout = null;
     }, 100);
   }
-
   async function refreshChat() {
     if (!chatId) return;
     try {
       const loaded = await invoke<Message[]>("load_chat", { chatId });
-      
       // Store current state to preserve base64/loadError across refreshes
       const previousMessages = allMessages;
-
       allMessages = loaded.map((m, i) => {
         const stableId = m.id || m.filePath || `msg-${m.timestamp}-${i}`;
         const prev = previousMessages.find(pm => pm.id === stableId);
-        
         return { 
           ...m, 
           id: stableId,
@@ -382,13 +335,11 @@
           loadError: prev?.loadError ?? m.loadError
         };
       });
-      
       await scrollToBottomIfNear();
     } catch (e) {
       status = "Error loading chat: " + e;
     }
   }
-
     const loader = new ImageLoader(async (msg) => {
     console.log(`[ImageLoader] Processing message:`, msg);
     if (!msg) {
@@ -407,7 +358,6 @@
       console.log(`[ImageLoader] Msg has loadError`);
       return { success: false };
     }
-    
     try {
       if (msg.filePath) {
         // 1. Check if we have a cached version of this file
@@ -422,7 +372,6 @@
           await scrollToBottomIfNear();
           return { success: true };
         }
-
         console.log(`[ImageLoader] Loading filePath: ${msg.filePath}`);
         const ext = fileExt(msg.filePath);
         if (isDisplayableImage(msg.filePath)) {
@@ -439,20 +388,15 @@
               await new Promise(r => setTimeout(r, 200 * attempts));
             }
           }
-
           if (!b64) throw new Error(`Failed to load image after ${attempts} attempts`);
-          
           console.log(`[ImageLoader] Successfully loaded image`);
-          
           // Save to cache
           loader.setCached(msg.filePath, b64);
-          
           const result = updateMessageInArray(allMessages, msg, { base64: b64, loadError: false });
           if (!result.success) {
             console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
             return { success: false };
           }
-          
           await scrollToBottomIfNear();
           return { success: true };
         } else if (ext === 'pdf') {
@@ -469,9 +413,7 @@
               await new Promise(r => setTimeout(r, 200 * attempts));
             }
           }
-
           if (!b64) throw new Error(`Failed to load PDF after ${attempts} attempts`);
-          
           // Check cache for PDF preview
           const cachedPreview = loader.getCached(msg.filePath);
           if (cachedPreview) {
@@ -484,14 +426,11 @@
             await scrollToBottomIfNear();
             return { success: true };
           }
-
           const preview = await generatePdfPreview(b64);
           console.log(`[ImageLoader] Successfully loaded PDF preview`);
-          
           if (preview) {
             loader.setCached(msg.filePath, preview);
           }
-          
           const result = updateMessageInArray(allMessages, msg, { 
             base64: preview || undefined, 
             loadError: !preview, 
@@ -501,7 +440,6 @@
             console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
             return { success: false };
           }
-          
           await scrollToBottomIfNear();
           return { success: true };
         }
@@ -513,12 +451,10 @@
     }
     return { success: false };
   });
-
   function queueImageLoad(msg: any) {
     console.log(`[ImageLoader] Queueing message:`, msg);
     loader.queueLoad(msg);
   }
-
   async function setupWatcher() {
     if (!chatId) return;
     try {
@@ -528,23 +464,19 @@
       status = "Error starting watcher: " + e;
     }
   }
-
   $effect(() => {
     const id = chatId; 
     setupWatcher();
   });
-
   onMount(() => {
     tick().then(() => messageInputEl?.focus());
     loadSender();
     fetchChatPath();
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         fullscreenIndex = null;
         contextMenu = null;
       }
-
       if (e.ctrlKey && e.key === 's') {
         e.preventDefault();
         handleSaveAs();
@@ -567,10 +499,8 @@
         }
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('paste', handlePaste);
-
     let unlistenDrop: (() => void) | undefined;
     listen("tauri://drag-drop", async (event: any) => {
       const paths = event.payload.paths;
@@ -585,12 +515,10 @@
       }
       await debouncedRefreshChat();
     }).then(unlisten => unlistenDrop = unlisten);
-
     let unlistenChat: (() => void) | undefined;
     listen("chat-changed", () => {
       debouncedRefreshChat();
     }).then(unlisten => unlistenChat = unlisten);
-
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handlePaste);
@@ -598,10 +526,8 @@
       if (unlistenChat) unlistenChat();
     };
   });
-
   async function sendMessage() {
     if (!messageText.trim() || !chatId) return;
-    
     const newMsg: Message = {
       id: crypto.randomUUID(),
       sender,
@@ -609,12 +535,10 @@
       text: messageText,
       type: 'text'
     };
-
     // Optimistic Update: Add to list immediately
     allMessages = [...allMessages, newMsg];
     const currentText = messageText;
     messageText = "";
-
     // Scroll to the new message immediately
     await tick();
     if (chatBoxEl) {
@@ -622,7 +546,6 @@
         chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
       });
     }
-
     try {
       await invoke("save_message", { 
         chatId, 
@@ -638,13 +561,11 @@
       messageText = currentText;
     }
   }
-
   function timestampPrefix(): string {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_`;
   }
-
   async function uploadFile(file: File | Blob): Promise<void> {
     const fileName = (file as File).name || 'pasted_image.png';
     const storedName = timestampPrefix() + fileName;
@@ -673,20 +594,16 @@
       reader.readAsArrayBuffer(file);
     });
   }
-
   async function handleFileUpload(event: Event) {
     const input = event.target as HTMLInputElement;
     if (!input.files || input.files.length === 0) return;
-
     await uploadFile(input.files[0]);
     await refreshChat();
     input.value = "";
   }
-
   async function handlePaste(e: Event) {
     if (!chatId) return;
     const clipboardEvent = e as ClipboardEvent;
-
     const files = clipboardEvent.clipboardData?.files;
     if (files && files.length > 0) {
       clipboardEvent.preventDefault();
@@ -696,7 +613,6 @@
       await debouncedRefreshChat();
       return;
     }
-
     // Handle image blobs (e.g. from screenshots)
     const items = clipboardEvent.clipboardData?.items;
     if (items) {
@@ -716,14 +632,11 @@
         return;
       }
     }
-
     try {
       const hasFiles = await invoke<boolean>("clipboard_has_files");
       if (!hasFiles) return;
-
       const paths = await invoke<string[]>("clipboard_read_files");
       if (!paths || paths.length === 0) return;
-
       clipboardEvent.preventDefault();
       for (const p of paths) {
         const baseName = p.split(/[\\/]/).pop() || "file";
@@ -737,11 +650,9 @@
       console.error("Paste from clipboard failed:", err);
     }
   }
-
   async function handleDrop(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    
     const files = e.dataTransfer?.files;
     if (files && files.length > 0) {
       for (const f of Array.from(files)) {
@@ -750,18 +661,15 @@
       await debouncedRefreshChat();
     }
   }
-
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation();
   }
-
   // Custom cubic-bezier smooth scroll for better UX than native scrollTo
   function customSmoothScroll(element: HTMLElement, targetPos: number, duration: number = 600) {
     const startPos = element.scrollTop;
     const distance = targetPos - startPos;
     let startTime: number | null = null;
-
     function animation(currentTime: number) {
       if (startTime === null) startTime = currentTime;
       const timeElapsed = currentTime - startTime;
@@ -774,28 +682,22 @@
     }
     requestAnimationFrame(animation);
   }
-
   async function handleScroll(e: Event) {
     const target = e.target as HTMLElement;
     const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 100;
     isAtBottomState = isAtBottom;
-
     if (target.scrollTop === 0 && visibleCount < allMessages.length && !isLoading) {
       isLoading = true;
       const startTime = Date.now();
-
       if (startTime < lastLoadEndTime + 1000 + lastLoadDuration) {
         isLoading = false;
         return;
       }
-
       const topMsgIdx = allMessages.length - visibleCount;
       const viewportHeight = target.clientHeight;
       const batchSize = Math.floor(50 + 1.5 * visibleCount);
       visibleCount = Math.min(allMessages.length, visibleCount + batchSize);
-      
       await tick();
-      
       const topMsgEl = target.querySelector(`[data-msg-idx="${topMsgIdx}"]`) as HTMLElement;
       if (topMsgEl) {
         const targetScroll = topMsgEl.offsetTop - (viewportHeight * 0.8);
@@ -804,27 +706,22 @@
           customSmoothScroll(target, Math.max(0, targetScroll), 600);
         });
       }
-
       const endTime = Date.now();
       lastLoadDuration = endTime - startTime;
       lastLoadEndTime = endTime;
       isLoading = false;
     }
   }
-
   function handleImageRightClick(e: MouseEvent, path: string) {
     e.preventDefault();
     contextMenu = { x: e.clientX, y: e.clientY, path };
   }
-
   function closeContextMenu() {
     contextMenu = null;
   }
-
   async function handleContextMenuAction(action: 'open' | 'folder' | 'delete') {
     if (!contextMenu) return;
     const path = contextMenu.path;
-    
     try {
       if (action === 'open') {
         try {
@@ -853,7 +750,6 @@
     closeContextMenu();
   }
 </script>
-
 <main class="container" 
        ondragover={handleDragOver} 
        ondrop={handleDrop}>
@@ -864,23 +760,22 @@
     <h1 class="title" title={chatPath || chatId}>{chatPath || chatId}</h1>
     <div style="width: 24px"></div>
   </div>
-
   <div class="config-row">
     <div class="field">
       <label for="sender-input">Sender</label>
       <input id="sender-input" bind:value={sender} onchange={saveSender} />
     </div>
     <div class="field" style="flex-direction: row; align-items: center; gap: 0.5rem; margin-left: 1rem;">
-      <input type="checkbox" id="debug-toggle" bind:checked={debugMode} />
-      <label for="debug-toggle">Debug Mode</label>
+      <label for="img-scale">Image Scale:</label>
+      <input type="range" id="img-scale" min="0.2" max="5" step="0.1" bind:value={imageScale} style="width: 100px;" />
+      <span class="scale-value">{imageScale.toFixed(1)}x</span>
     </div>
   </div>
-
   <div class="message-view-wrapper" bind:this={chatBoxEl} onscroll={handleScroll}>
     <MessageView 
+      imageScale={imageScale}
       bind:allMessages
       bind:visibleCount
-      bind:debugMode
       {outOfOrderFlags}
       {formatBytes}
       {fileNameFromPath}
@@ -896,7 +791,6 @@
       onContextMenuAction={handleContextMenuAction}
     />
   </div>
-
   <div class="input-row">
     <div class="textarea-wrapper" style="height: {textareaHeight}px">
       <textarea
@@ -917,13 +811,10 @@
     <input type="file" onchange={handleFileUpload} id="file-upload" style="display:none" />
     <button class="attach-btn" onclick={() => document.getElementById('file-upload')?.click()} aria-label="Attach file">📎</button>
   </div>
-  
   <p class="status">{status}</p>
 </main>
-
 <!-- Fullscreen Image Viewer Overlay -->
 {#if fullscreenIndex !== null}
-  
   <div role="presentation" 
     class="fullscreen-overlay" 
     onclick={(e) => { if (e.target === e.currentTarget) fullscreenIndex = null; }}
@@ -939,7 +830,6 @@
     }}
   >
     <button class="close-btn" onclick={() => { fullscreenIndex = null; resetZoom(); }} aria-label="Close fullscreen">×</button>
-    
     <div role="presentation" 
       class="image-viewport"
       onmousedown={(e) => {
@@ -947,17 +837,14 @@
         e.preventDefault();
         const startX = e.clientX - panX;
         const startY = e.clientY - panY;
-
         const onMouseMove = (moveEvent: MouseEvent) => {
           panX = moveEvent.clientX - startX;
           panY = moveEvent.clientY - startY;
         };
-
         const onMouseUp = () => {
           window.removeEventListener('mousemove', onMouseMove);
           window.removeEventListener('mouseup', onMouseUp);
         };
-
         window.addEventListener('mousemove', onMouseMove);
         window.addEventListener('mouseup', onMouseUp);
       }}
@@ -974,7 +861,6 @@
     </div>
   </div>
 {/if}
-
 <!-- Image Context Menu -->
 {#if contextMenu}
   <div role="presentation" class="menu-backdrop"
@@ -986,8 +872,12 @@
     <div class="menu-item delete" role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && handleContextMenuAction('delete')} onclick={() => handleContextMenuAction('delete')}>Delete</div>
   </div>
 {/if}
-
 <style>
+  .scale-value {
+    font-size: 0.8rem;
+    color: var(--meta-color);
+    margin-left: 0.3rem;
+  }
   .container {
     max-width: 100%;
     margin: 0 auto;
@@ -998,20 +888,17 @@
     position: relative;
     box-sizing: border-box;
   }
-
   .message-view-wrapper {
     flex-grow: 1;
     overflow-y: auto;
     position: relative;
   }
-
   .header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 1.5rem;
   }
-
   .title {
     margin: 0;
     font-size: 1.5rem;
@@ -1019,7 +906,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-
   .back-btn {
     display: flex;
     align-items: center;
@@ -1034,18 +920,15 @@
     transition: background 0.2s;
     border: 1px solid var(--border-color);
   }
-
   .back-btn:hover {
     background: var(--item-hover);
   }
-
   .config-row {
     display: flex;
     gap: 1rem;
     margin-bottom: 1rem;
     justify-content: center;
   }
-
   .field {
     display: flex;
     flex-direction: column;
@@ -1054,20 +937,17 @@
     font-weight: bold;
     color: var(--text-color);
   }
-
   .input-row {
     display: flex;
     gap: 0.5rem;
     align-items: flex-end;
     padding-bottom: 1rem;
   }
-
   .textarea-wrapper {
     position: relative;
     flex-grow: 1;
     display: flex;
   }
-
   .resize-handle {
     position: absolute;
     top: 0;
@@ -1079,7 +959,6 @@
     background: linear-gradient(45deg, transparent 50%, var(--border-color) 50%);
     opacity: 0.6;
   }
-
   input {
     padding: 0.6rem;
     border: 1px solid var(--border-color);
@@ -1087,11 +966,9 @@
     background: var(--item-bg);
     color: var(--text-color);
   }
-
   .input-row input {
     flex-grow: 1;
   }
-
   .input-row textarea.message-input {
     flex-grow: 1;
     width: 100%;
@@ -1105,7 +982,6 @@
     resize: none;
     min-height: 2.6rem;
   }
-
   button {
     padding: 0.6rem 1rem;
     cursor: pointer;
@@ -1113,22 +989,18 @@
     border-radius: 0;
     transition: opacity 0.2s;
   }
-
   button:hover {
     opacity: 0.8;
   }
-
   .send-btn {
     background: var(--accent-color);
     color: white;
     font-weight: bold;
   }
-
   .attach-btn {
     background: var(--accent-color);
     color: white;
   }
-
   .status {
     position: absolute;
     bottom: 0.0rem;
@@ -1140,7 +1012,6 @@
     opacity: 0.6;
     pointer-events: none;
   }
-
   .fullscreen-overlay {
     position: fixed;
     top: 0;
@@ -1154,7 +1025,6 @@
     z-index: 1000;
     overflow: hidden;
   }
-
   .image-viewport {
     position: relative;
     width: 100%;
@@ -1164,7 +1034,6 @@
     justify-content: center;
     cursor: zoom-out;
   }
-
   .full-image {
     max-width: 95%;
     max-height: 95%;
@@ -1173,7 +1042,6 @@
     transition: transform 0.1s ease-out;
     will-change: transform;
   }
-
   .close-btn {
     position: absolute;
     top: 20px;
@@ -1189,7 +1057,6 @@
     justify-content: center;
     z-index: 1001;
   }
-
   .fullscreen-filename {
     position: absolute;
     bottom: 20px;
@@ -1203,13 +1070,11 @@
     pointer-events: none;
     white-space: nowrap;
   }
-
   .menu-backdrop {
     position: fixed;
     inset: 0;
     z-index: 1999;
   }
-
   .context-menu {
     position: fixed;
     background: var(--item-bg);
@@ -1222,18 +1087,15 @@
     padding: 4px 0;
     color: var(--text-color);
   }
-
   .menu-item {
     padding: 8px 12px;
     font-size: 0.9rem;
     cursor: pointer;
     transition: background 0.2s;
   }
-
   .menu-item:hover {
     background: var(--item-hover);
   }
-
   .menu-item.delete {
     color: #dc3545;
     border-top: 1px solid var(--border-color);
