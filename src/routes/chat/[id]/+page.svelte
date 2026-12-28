@@ -367,14 +367,19 @@
     try {
       const loaded = await invoke<Message[]>("load_chat", { chatId });
       
+      // Store current state to preserve base64/loadError across refreshes
+      const previousMessages = allMessages;
+
       allMessages = loaded.map((m, i) => {
-        // IMPLEMENTED (Dec 2026): Stable ID Mapping
-        // We map Backend messages to stable IDs immediately. This is critical because:
-        // 1. The ImageLoader needs a constant ID to update the message once the async load finishes.
-        // 2. If we used the loop index 'i', any new message would shift all IDs, causing
-        //    already-loading images to 'lose' their target message and never appear.
         const stableId = m.id || m.filePath || `msg-${m.timestamp}-${i}`;
-        return { ...m, id: stableId };
+        const prev = previousMessages.find(pm => pm.id === stableId);
+        
+        return { 
+          ...m, 
+          id: stableId,
+          base64: prev?.base64 || m.base64,
+          loadError: prev?.loadError ?? m.loadError
+        };
       });
       
       await scrollToBottomIfNear();
@@ -466,8 +471,25 @@
 
           if (!b64) throw new Error(`Failed to load PDF after ${attempts} attempts`);
           
+          // Check cache for PDF preview
+          const cachedPreview = loader.getCached(msg.filePath);
+          if (cachedPreview) {
+            console.log(`[ImageLoader] Using cached PDF preview for ${msg.filePath}`);
+            const result = updateMessageInArray(allMessages, msg, { base64: cachedPreview, loadError: false });
+            if (!result.success) {
+              console.warn(`[ImageLoader] Could not find message with ID ${msg.id} in array`);
+              return { success: false };
+            }
+            await scrollToBottomIfNear();
+            return { success: true };
+          }
+
           const preview = await generatePdfPreview(b64);
           console.log(`[ImageLoader] Successfully loaded PDF preview`);
+          
+          if (preview) {
+            loader.setCached(msg.filePath, preview);
+          }
           
           const result = updateMessageInArray(allMessages, msg, { 
             base64: preview || undefined, 
