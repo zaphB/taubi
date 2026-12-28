@@ -191,6 +191,23 @@
       console.error("Failed to load sender:", e);
     }
   }
+
+  async function loadImageScale() {
+    try {
+      imageScale = await invoke<number>("load_chat_image_scale", { id: chatId });
+    } catch (e) {
+      console.error("Failed to load image scale:", e);
+    }
+  }
+
+  async function saveImageScale() {
+    try {
+      await invoke("save_chat_image_scale", { id: chatId, scale: imageScale });
+    } catch (e) {
+      console.error("Failed to save image scale:", e);
+    }
+  }
+
   async function saveSender() {
     try {
       sender = await invoke<string>("save_sender", { sender });
@@ -469,8 +486,13 @@
   $effect(() => {
     const id = chatId; 
     setupWatcher();
+  $effect(() => {
+    saveImageScale();
+  });
   });
   onMount(() => {
+    tick().then(() => messageInputEl?.focus());
+    loadImageScale();
     tick().then(() => messageInputEl?.focus());
     loadSender();
     fetchChatPath();

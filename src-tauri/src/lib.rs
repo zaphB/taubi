@@ -41,7 +41,11 @@ pub struct ConnectedChat {
     id: String,
     name: String,
     path: String,
+    #[serde(default = "default_scale")]
+    image_scale: f32,
 }
+
+fn default_scale() -> f32 { 1.0 }
 
 /// Minimal info about a chat used for the list view in the UI.
 #[derive(Serialize, Deserialize, Clone)]
@@ -51,6 +55,7 @@ pub struct ChatMetadata {
     last_modified: u64,
     exists: bool,
     path: String,
+    image_scale: f32,
 }
 
 /// Global state to manage filesystem watchers.
@@ -303,6 +308,7 @@ async fn list_connected_chats(app: AppHandle) -> Result<Vec<ChatMetadata>, Strin
             last_modified: mtime.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs(),
             exists: target_path.exists(),
             path: chat.path.clone(),
+            image_scale: chat.image_scale,
         });
     }
     
@@ -341,10 +347,35 @@ async fn add_connected_chat(app: AppHandle, name: String, path: String) -> Resul
         id: id.clone(),
         name,
         path: final_path,
+        image_scale: 1.0,
     });
     
     save_connected_chats(&app, &connected)?;
     Ok(id)
+}
+
+/// Sets the image scale for a specific connected chat.
+#[tauri::command]
+async fn save_chat_image_scale(app: AppHandle, id: String, scale: f32) -> Result<(), String> {
+    let mut connected = load_connected_chats(&app)?;
+    if let Some(chat) = connected.get_mut(&id) {
+        chat.image_scale = scale;
+        save_connected_chats(&app, &connected)?;
+        Ok(())
+    } else {
+        Err(\"Chat not found\".to_string())
+    }
+}
+
+/// Gets the image scale for a specific connected chat.
+#[tauri::command]
+async fn load_chat_image_scale(app: AppHandle, id: String) -> Result<f32, String> {
+    let connected = load_connected_chats(&app)?;
+    if let Some(chat) = connected.get(&id) {
+        Ok(chat.image_scale)
+    } else {
+        Err(\"Chat not found\".to_string())
+    }
 }
 
 /// Removes a chat from the connected list. Does NOT delete files from disk.
@@ -977,7 +1008,7 @@ pub fn run() {
             watch_chat, list_connected_chats, get_image_base64, get_file_base64,
             add_connected_chat, recreate_chat_file, remove_connected_chat, delete_file,
             load_manual_order, save_manual_order, load_sender, save_sender,
-            load_sort_mode, save_sort_mode,
+            load_sort_mode, save_sort_mode, load_chat_image_scale, save_chat_image_scale,
             post_file_from_path, clipboard_has_files, clipboard_read_files, get_file_size
         ])
         .run(tauri::generate_context!())
