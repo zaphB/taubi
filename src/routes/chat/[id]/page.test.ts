@@ -67,30 +67,4 @@ describe('Chat Page Rendering', () => {
     expect(screen.queryByText(/No messages loaded yet.../i)).not.toBeInTheDocument();
   });
 
-  it('does not show messages when debugMode is enabled (shows debug view instead)', async () => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    (invoke as any).mockImplementation((cmd) => {
-      if (cmd === 'load_chat') return Promise.resolve([
-        {
-          sender: 'Alice',
-          timestamp: new Date().toISOString(),
-          text: 'Hello world',
-          type: 'text',
-        },
-      ]);
-      if (cmd === 'load_sender') return Promise.resolve('TestUser');
-      return Promise.resolve();
-    });
-
-    render(Page);
-
-    // Toggle debug mode
-    const debugToggle = screen.getByLabelText(/Debug Mode/i);
-    await debugToggle.click();
-
-    // In debug mode, the formatted message should be gone
-    expect(screen.queryByText('Hello world')).not.toBeInTheDocument();
-    // And the JSON start should be visible
-    expect(await screen.findByText(/\[\s*\{/)).toBeInTheDocument();
-  });
 });

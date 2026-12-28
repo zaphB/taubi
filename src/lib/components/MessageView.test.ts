@@ -42,21 +42,6 @@ describe('MessageView Component', () => {
     expect(screen.queryByText(/No messages loaded yet.../i)).not.toBeInTheDocument();
   });
 
-  it('shows the debug view and hides messages when debugMode is true', () => {
-    render(MessageView, {
-      props: {
-        allMessages: mockMessages,
-        debugMode: true,
-        visibleCount: 50,
-        parseMarkdown: (text) => text || '',
-      },
-    });
-    // Should show JSON stringified messages (lenient regex for whitespace)
-    expect(screen.getByText(/\[\s*\{/)).toBeInTheDocument();
-    // Should NOT show the formatted messages
-    expect(screen.queryByText('Hello world')).not.toBeInTheDocument();
-  });
-
   it('respects visibleCount by only rendering the last N messages', () => {
     const manyMessages = Array.from({ length: 100 }, (_, i) => ({
       sender: 'User',

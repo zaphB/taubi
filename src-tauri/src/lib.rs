@@ -363,7 +363,7 @@ async fn save_chat_image_scale(app: AppHandle, id: String, scale: f32) -> Result
         save_connected_chats(&app, &connected)?;
         Ok(())
     } else {
-        Err(\"Chat not found\".to_string())
+        Err("Chat not found".to_string())
     }
 }
 
@@ -374,13 +374,13 @@ async fn load_chat_image_scale(app: AppHandle, id: String) -> Result<f32, String
     if let Some(chat) = connected.get(&id) {
         Ok(chat.image_scale)
     } else {
-        Err(\"Chat not found\".to_string())
+        Err("Chat not found".to_string())
     }
 }
 
 /// Removes a chat from the connected list. Does NOT delete files from disk.
 #[tauri::command]
-async fn recreate_chat_file(app: AppHandle, path: String) -> Result<(), String> {
+async fn recreate_chat_file(_app: AppHandle, path: String) -> Result<(), String> {
     let path_buf = PathBuf::from(&path);
     if !path_buf.exists() {
         if let Some(parent) = path_buf.parent() {
@@ -612,10 +612,7 @@ fn repair_invalid_lines(raw_lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Loads the messages for a specific chat.
-/// Parses the shared text format: [Timestamp] Sender: Content
-/// Invalid message lines are auto-repaired (see repair_invalid_lines) and the
-/// repaired line is written back to the chat file immediately.
+/// Saves a binary file from one location to another on the local filesystem.
 #[tauri::command]
 async fn save_file_to_location(source_path: String, dest_path: String) -> Result<(), String> {
     fs::copy(&source_path, &dest_path).map_err(|e| e.to_string())?;
@@ -629,6 +626,10 @@ async fn get_chat_path(app: AppHandle, chat_id: String) -> Result<String, String
     Ok(chat.path.clone())
 }
 
+/// Loads the messages for a specific chat.
+/// Parses the shared text format: [Timestamp] Sender: Content.
+/// Invalid message lines are auto-repaired (see repair_invalid_lines) and the
+/// repaired line is written back to the chat file immediately.
 #[tauri::command]
 async fn load_chat(app: AppHandle, chat_id: String) -> Result<Vec<ChatMessage>, String> {
     let connected = load_connected_chats(&app)?;
@@ -1044,11 +1045,34 @@ mod tests {
     }
 
     #[test]
+    fn atomic_write_saves_content_correctly() {
+        let temp_dir = std::env::temp_dir();
+        let file_path = temp_dir.join("atomic_test.txt");
+        let content = b"hello atomic world";
+        
+        assert!(atomic_write(&file_path, content).is_ok());
+        assert_eq!(fs::read(&file_path).unwrap(), content);
+        assert!(!file_path.with_extension("tmp").exists());
+        
+        let _ = fs::remove_file(file_path);
+    }
+
+    #[test]
+    fn generate_random_suffix_is_correct_length() {
+        for _ in 0..100 {
+            let suffix = generate_random_suffix();
+            assert_eq!(suffix.len(), 4);
+            assert!(suffix.chars().all(|c| c.is_alphanumeric()));
+        }
+    }
+
+    #[test]
     fn chat_resolution_logic_is_consistent() {
         let chat = ConnectedChat {
             id: "1".into(),
             name: "My Chat".into(),
             path: "/tmp/chats/my_chat.txt".into(),
+            image_scale: 1.0,
         };
         
         assert_eq!(media_base_name(&chat), "my_chat");
@@ -1067,6 +1091,7 @@ mod tests {
             id: "2".into(),
             name: "Work Folder".into(),
             path: "/tmp/chats/work_folder".into(),
+            image_scale: 1.0,
         };
         
         assert_eq!(media_base_name(&chat), "work_folder");
@@ -1081,6 +1106,7 @@ mod tests {
             id: "1".into(),
             name: "Chat".into(),
             path: "/tmp/chat1/messages.txt".into(),
+            image_scale: 1.0,
         });
         
         // Outside any connected chat
@@ -1096,6 +1122,7 @@ mod tests {
             id: "1".into(),
             name: "Chat".into(),
             path: "/tmp/chat1/messages.txt".into(),
+            image_scale: 1.0,
         });
         
         // Inside connected chat

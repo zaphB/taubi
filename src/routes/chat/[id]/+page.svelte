@@ -325,7 +325,7 @@
     // for newly rendered images/content before we calculate scrollHeight.
     requestAnimationFrame(async () => {
       await tick();
-      if (wasAtBottom) {
+      if (wasAtBottom && chatBoxEl) {
         chatBoxEl.scrollTop = chatBoxEl.scrollHeight;
       }
     });
@@ -792,7 +792,7 @@
     <div class="field" style="flex-direction: row; align-items: center; gap: 0.5rem; margin-left: 1rem;">
       <label for="img-scale">Image Scale:</label>
       <input type="range" id="img-scale" min="0.2" max="5" step="0.1" bind:value={imageScale} style="width: 100px;" />
-      <span class="scale-value">{imageScale.toFixed(1)}x</span>
+      <span class="scale-value">{(imageScale ?? 1.0).toFixed(1)}x</span>
     </div>
   </div>
   <div class="message-view-wrapper" bind:this={chatBoxEl} onscroll={handleScroll}>
