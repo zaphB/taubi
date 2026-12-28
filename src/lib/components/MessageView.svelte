@@ -93,7 +93,7 @@
               onkeydown={(e) => e.key === "Enter" && onImageClick(msg, msgIdx)}
               oncontextmenu={(e) => onImageRightClick(e, msg.filePath || "")}>
               <img 
-                style="max-width: {300 * imageScale}px; max-height: {300 * imageScale}px;"
+                style="width: {300 * imageScale}px; height: auto; max-width: none; max-height: none;"
                 src={msg.base64} 
                 alt="Chat image from {msg.sender}" 
                 class="chat-image" 
