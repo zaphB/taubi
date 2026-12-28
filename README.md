@@ -29,6 +29,8 @@ npm run tauri dev
 - **Live Updates**: Real-time UI synchronization via filesystem watchers.
 - **Rich Media**: Integrated viewing of images and experimental PDF previews.
 - **Diverse Input**: Post content via drag-and-drop or system clipboard.
+- **Customizable View**: Persistent, per-chat image scaling for optimal visibility.
+- **Smart Identity**: Automatic fallback to the OS username as the default sender.
 - **Integrity Tools**: Built-in detection of invalid lines and chronological errors.
 
 ###  The Programmatic Bridge: Taubpy
