@@ -14,6 +14,8 @@
     id: string;
     name: string;
     last_modified: number;
+    exists: boolean;
+    path: string;
   };
 
   // --- State ---
@@ -22,7 +24,39 @@
   let sortMode = $state<"alpha" | "newest" | "manual">("alpha");
   let status = $state("");
   let confirmingChat = $state<{id: string, name: string} | null>(null);
+  let missingChat = $state<{id: string, name: string, path: string} | null>(null);
 
+
+  function handleChatClick(chat: ChatMeta) {
+    if (!chat.exists) {
+      missingChat = { id: chat.id, name: chat.name, path: chat.path };
+    } else {
+      window.location.href = `/chat/${chat.id}`;
+    }
+  }
+
+
+  async function recreateMissingChat() {
+    if (!missingChat) return;
+    try {
+      await invoke("add_connected_chat", { name: missingChat.name, path: missingChat.path });
+      missingChat = null;
+      await loadChats();
+    } catch (e) {
+      status = "Error recreating chat: " + e;
+    }
+  }
+
+  async function removeMissingChat() {
+    if (!missingChat) return;
+    try {
+      await invoke("remove_connected_chat", { id: missingChat.id });
+      missingChat = null;
+      await loadChats();
+    } catch (e) {
+      status = "Error removing chat: " + e;
+    }
+  }
   async function loadChats() {
     try {
       const meta = await invoke<ChatMeta[]>("list_connected_chats");
@@ -360,6 +394,29 @@
   </div>
 {/if}
 
+{#if missingChat}
+  <div class="confirm-overlay">
+    <div class="confirm-modal">
+      <h3>Chat File Missing</h3>
+      <p>The file for <strong>{missingChat.name}</strong> could not be found on disk.<br>
+      Would you like to recreate it or remove it from the list?</p>
+      <div class="confirm-btns">
+        <button class="cancel-btn" onclick={() => missingChat = null}>Cancel</button>
+        <button class="confirm-btn" style="background: var(--accent-color);" onclick={async () => {
+          await invoke("add_connected_chat", { name: missingChat.name, path: missingChat.path });
+          missingChat = null;
+          await loadChats();
+        }}>Recreate</button>
+        <button class="confirm-btn" onclick={async () => {
+          await invoke("remove_connected_chat", { id: missingChat.id });
+          missingChat = null;
+          await loadChats();
+        }}>Remove</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
   .container {
     max-width: 100%;
@@ -488,6 +545,14 @@
     opacity: 0.55;
     border-color: var(--accent-color);
     border-style: dashed;
+  }
+
+  .chat-item.missing {
+    border-color: #dc3545;
+    background: rgba(220, 53, 69, 0.05);
+  }
+  .chat-item.missing:hover {
+    background: rgba(220, 53, 69, 0.1);
   }
 
   .sort-btns {

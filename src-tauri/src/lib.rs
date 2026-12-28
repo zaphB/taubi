@@ -49,6 +49,8 @@ pub struct ChatMetadata {
     id: String,
     name: String,
     last_modified: u64,
+    exists: bool,
+    path: String,
 }
 
 /// Global state to manage filesystem watchers.
@@ -299,6 +301,8 @@ async fn list_connected_chats(app: AppHandle) -> Result<Vec<ChatMetadata>, Strin
             id,
             name: chat.name,
             last_modified: mtime.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs(),
+            exists: target_path.exists(),
+            path: chat.path.clone(),
         });
     }
     
