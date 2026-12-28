@@ -122,6 +122,7 @@
   let status = $state("");
   let debugMode = $state(false);
   let chatBoxEl = $state<HTMLElement | null>(null);
+  let messageInputEl = $state<HTMLTextAreaElement | null>(null);
   let isAtBottomState = $state(false);
   let isLoading = false;
   let lastLoadEndTime = 0;
@@ -534,6 +535,7 @@
   });
 
   onMount(() => {
+    messageInputEl?.focus();
     loadSender();
     fetchChatPath();
 
@@ -898,6 +900,7 @@
   <div class="input-row">
     <div class="textarea-wrapper" style="height: {textareaHeight}px">
       <textarea
+        bind:this={messageInputEl}
         bind:value={messageText}
         class="message-input"
         placeholder="Type a message... (Shift+Enter = neue Zeile)"
